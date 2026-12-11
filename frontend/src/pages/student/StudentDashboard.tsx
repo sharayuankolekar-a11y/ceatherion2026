@@ -14,6 +14,7 @@ import {
   Loader2,
   Lock,
   QrCode,
+  RefreshCw,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -43,6 +44,38 @@ const DOCUMENT_TYPES: DocumentType[] = [
   'Professional',
 ];
 
+const ISSUER_OPTIONS = [
+  'Canara Engineering College (Trusted University)',
+  'Visvesvaraya Technological University (VTU)',
+  'Coursera',
+  'Google Cloud',
+  'NPTEL / IIT',
+  'Infosys Springboard',
+  'Other Organization',
+] as const;
+
+function createAntiReplayNonce(): string {
+  const bytes = new Uint8Array(4);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
+      .join('')
+      .toUpperCase();
+  }
+  return Math.random().toString(16).slice(2, 10).toUpperCase();
+}
+
+function formatCountdown(msRemaining: number): string {
+  if (msRemaining <= 0) return 'Expired';
+  const totalSeconds = Math.floor(msRemaining / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
+  return `${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`;
+}
+
 const SCAN_STAGES = [
   'Computing browser SHA-256 byte fingerprint…',
   'Inspecting PDF metadata, Producer & font subsets…',
@@ -62,6 +95,10 @@ export const StudentDashboard: React.FC = () => {
 
   // Upload state
   const [selectedDocType, setSelectedDocType] = useState<DocumentType>('Coursera');
+  const [selectedIssuerOption, setSelectedIssuerOption] = useState<string>(
+    ISSUER_OPTIONS[0]
+  );
+  const [customIssuerName, setCustomIssuerName] = useState('');
   const [customTitle, setCustomTitle] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -81,7 +118,19 @@ export const StudentDashboard: React.FC = () => {
   const [hideAddress, setHideAddress] = useState(true);
   const [hidePhone, setHidePhone] = useState(true);
   const [expiryHours, setExpiryHours] = useState('24');
+  const [dynamicNonce, setDynamicNonce] = useState<string>(() =>
+    createAntiReplayNonce()
+  );
+  const [countdownNow, setCountdownNow] = useState<number>(() => Date.now());
   const [tokenCopied, setTokenCopied] = useState(false);
+
+  useEffect(() => {
+    if (!shareCert || !shareConfig) return;
+    const timer = window.setInterval(() => {
+      setCountdownNow(Date.now());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [shareCert, shareConfig]);
 
   useEffect(() => {
     let active = true;
@@ -168,15 +217,22 @@ export const StudentDashboard: React.FC = () => {
     }, 380);
 
     try {
+      const resolvedIssuerName =
+        selectedIssuerOption === 'Other Organization'
+          ? customIssuerName.trim() || 'Other Organization (Self-Submitted)'
+          : selectedIssuerOption;
+
       const created = await uploadCertificate({
         file,
         documentType: selectedDocType,
         title: customTitle.trim() || undefined,
+        issuerName: resolvedIssuerName,
       });
       setCertificates((prev) => [created, ...prev]);
       setCustomTitle('');
+      setCustomIssuerName('');
       setUploadSuccessMsg(
-        `Uploaded "${created.title}" as Unsigned Student Submission (SHA-256: ${created.sha256Hash.slice(0, 14)}…).`
+        `Uploaded "${created.title}" (${created.issuerName}) as Unsigned Student Submission (SHA-256: ${created.sha256Hash.slice(0, 14)}…).`
       );
     } catch (err) {
       setUploadError(
@@ -226,6 +282,8 @@ export const StudentDashboard: React.FC = () => {
         hidePersonalAddress: opts.hideAddr,
         hidePhoneNumber: opts.hideTel,
       });
+      setDynamicNonce(createAntiReplayNonce());
+      setCountdownNow(Date.now());
       setShareConfig(cfg);
     } finally {
       setShareLoading(false);
@@ -265,10 +323,18 @@ export const StudentDashboard: React.FC = () => {
     }
   };
 
+  const dynamicQrUrl = shareConfig
+    ? `${window.location.origin}/recruiter?token=${encodeURIComponent(
+        shareConfig.shareToken
+      )}&nonce=${encodeURIComponent(dynamicNonce)}&exp=${Math.floor(
+        new Date(shareConfig.expiresAt).getTime() / 1000
+      )}`
+    : '';
+
   const handleCopyToken = async () => {
     if (!shareConfig) return;
     try {
-      await navigator.clipboard.writeText(shareConfig.shareToken);
+      await navigator.clipboard.writeText(dynamicQrUrl);
       setTokenCopied(true);
       window.setTimeout(() => setTokenCopied(false), 1800);
     } catch {
@@ -279,8 +345,13 @@ export const StudentDashboard: React.FC = () => {
   const handleOpenInRecruiter = () => {
     if (!shareConfig) return;
     const token = shareConfig.shareToken;
+    const exp = Math.floor(new Date(shareConfig.expiresAt).getTime() / 1000);
     setShareCert(null);
-    navigate(`/recruiter?token=${encodeURIComponent(token)}`);
+    navigate(
+      `/recruiter?token=${encodeURIComponent(token)}&nonce=${encodeURIComponent(
+        dynamicNonce
+      )}&exp=${exp}`
+    );
   };
 
   return (
@@ -366,7 +437,28 @@ export const StudentDashboard: React.FC = () => {
             </select>
           </div>
 
-          <div className="md:col-span-2">
+          <div>
+            <label
+              htmlFor="issuer-org-select"
+              className="block text-xs font-medium text-slate-300"
+            >
+              Issuing Organization / Platform
+            </label>
+            <select
+              id="issuer-org-select"
+              value={selectedIssuerOption}
+              onChange={(e) => setSelectedIssuerOption(e.target.value)}
+              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 focus:border-cyan-400 focus:outline-none"
+            >
+              {ISSUER_OPTIONS.map((issuer) => (
+                <option key={issuer} value={issuer}>
+                  {issuer}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label
               htmlFor="cert-title-input"
               className="block text-xs font-medium text-slate-300"
@@ -383,6 +475,25 @@ export const StudentDashboard: React.FC = () => {
             />
           </div>
         </div>
+
+        {selectedIssuerOption === 'Other Organization' && (
+          <div className="mt-3">
+            <label
+              htmlFor="custom-issuer-input"
+              className="block text-xs font-medium text-slate-300"
+            >
+              Specify Issuing Organization Name
+            </label>
+            <input
+              id="custom-issuer-input"
+              type="text"
+              value={customIssuerName}
+              onChange={(e) => setCustomIssuerName(e.target.value)}
+              placeholder="e.g., Stanford Online / AWS Training & Certification"
+              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+            />
+          </div>
+        )}
 
         <div
           onDragOver={(e) => {
@@ -663,10 +774,10 @@ export const StudentDashboard: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => openShareModal(cert)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/40 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/50 px-3.5 py-2 text-xs font-semibold text-cyan-100 shadow-sm shadow-cyan-950/40 hover:bg-cyan-500/30 cursor-pointer"
                     >
-                      <QrCode className="h-3.5 w-3.5" />
-                      <span>Privacy Share &amp; QR</span>
+                      <QrCode className="h-3.5 w-3.5 text-cyan-300" />
+                      <span>Generate Dynamic QR</span>
                     </button>
                   </div>
                 </article>
@@ -966,7 +1077,7 @@ export const StudentDashboard: React.FC = () => {
                   <>
                     <div className="rounded-xl bg-white p-3 shadow-lg">
                       <QRCodeSVG
-                        value={`${window.location.origin}/recruiter?token=${shareConfig.shareToken}`}
+                        value={dynamicQrUrl}
                         size={168}
                         level="M"
                         bgColor="#FFFFFF"
@@ -974,15 +1085,39 @@ export const StudentDashboard: React.FC = () => {
                       />
                     </div>
 
-                    <div className="mt-3 w-full">
-                      <div className="text-[11px] text-slate-400">
-                        Scoped Share Token
+                    <div className="mt-3 w-full space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>Dynamic Token &amp; Anti-Replay Nonce</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            shareCert &&
+                            void regenerateShareConfig(shareCert, {
+                              selective: selectiveOnly,
+                              hideAddr: hideAddress,
+                              hideTel: hidePhone,
+                              hours: expiryHours,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          <span>Refresh</span>
+                        </button>
                       </div>
-                      <div className="mt-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs font-semibold text-cyan-300 break-all">
+                      <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs font-semibold text-cyan-300 break-all">
                         {shareConfig.shareToken}
                       </div>
-                      <div className="mt-1 text-[10px] text-slate-300">
-                        Expires: {new Date(shareConfig.expiresAt).toLocaleString()}
+                      <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 font-mono text-[10px]">
+                        <span className="text-slate-300">
+                          Nonce: <span className="text-emerald-300">{dynamicNonce}</span>
+                        </span>
+                        <span className="text-amber-300">
+                          TTL:{' '}
+                          {formatCountdown(
+                            new Date(shareConfig.expiresAt).getTime() - countdownNow
+                          )}
+                        </span>
                       </div>
                     </div>
 
@@ -995,12 +1130,14 @@ export const StudentDashboard: React.FC = () => {
                         {tokenCopied ? (
                           <>
                             <Check className="h-3.5 w-3.5 text-emerald-400" />
-                            <span className="text-emerald-300">Token Copied!</span>
+                            <span className="text-emerald-300">
+                              Dynamic QR Link Copied!
+                            </span>
                           </>
                         ) : (
                           <>
                             <Copy className="h-3.5 w-3.5" />
-                            <span>Copy Share Token</span>
+                            <span>Copy Dynamic QR Link</span>
                           </>
                         )}
                       </button>
@@ -1009,7 +1146,7 @@ export const StudentDashboard: React.FC = () => {
                         onClick={handleOpenInRecruiter}
                         className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
                       >
-                        <span>Open in Recruiter Portal</span>
+                        <span>Test-Verify in Recruiter Portal</span>
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </button>
                     </div>
