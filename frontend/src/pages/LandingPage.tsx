@@ -185,7 +185,7 @@ export const LandingPage: React.FC = () => {
                       navigate(card.route);
                     }
                   }}
-                  className={`group flex flex-col justify-between rounded-2xl border bg-[#0F172A]/90 p-6 shadow-xl backdrop-blur transition-all duration-200 hover:-translate-y-1 cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-400 ${card.borderClass}`}
+                  className={`group flex flex-col justify-between rounded-2xl border bg-[#0F172A]/90 p-6 shadow-xl backdrop-blur transition-all duration-200 hover:-translate-y-1 hover:border-cyan-500/40 cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-400 ${card.borderClass}`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-4">
@@ -253,7 +253,7 @@ export const LandingPage: React.FC = () => {
             return (
               <div
                 key={stage.step}
-                className="relative flex flex-col rounded-xl border border-slate-800 bg-[#0F172A]/80 p-4 transition-colors hover:border-slate-700"
+                className="relative flex flex-col rounded-xl border border-slate-800 bg-[#0F172A]/80 p-4 transition-all hover:border-cyan-500/40"
               >
                 <div className="flex items-center justify-between">
                   <div
@@ -261,7 +261,7 @@ export const LandingPage: React.FC = () => {
                   >
                     <Icon className="h-4 w-4" />
                   </div>
-                  <span className="font-mono text-xs font-bold text-slate-500">
+                  <span className="font-mono text-xs font-bold text-slate-300">
                     STAGE {stage.step}
                   </span>
                 </div>
@@ -277,7 +277,7 @@ export const LandingPage: React.FC = () => {
         </div>
 
         {/* Security Status Taxonomy Strip */}
-        <div className="mt-12 rounded-2xl border border-slate-800 bg-[#0F172A]/70 p-6">
+        <div className="mt-12 rounded-2xl border border-slate-800 bg-[#0F172A]/70 p-6 transition-all hover:border-cyan-500/40">
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-2.5">
               <ShieldAlert className="h-5 w-5 text-amber-400 shrink-0" />

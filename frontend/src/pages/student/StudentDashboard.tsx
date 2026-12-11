@@ -302,7 +302,7 @@ export const StudentDashboard: React.FC = () => {
 
         {/* Summary Counters */}
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-xl border border-slate-800 bg-[#0F172A] px-3.5 py-2.5">
+          <div className="rounded-xl border border-slate-800 bg-[#0F172A] px-3.5 py-2.5 transition-all hover:border-cyan-500/40">
             <div className="text-[11px] text-slate-400">Total</div>
             <div className="font-mono text-lg font-bold text-white">
               {stats.total}
@@ -330,7 +330,7 @@ export const StudentDashboard: React.FC = () => {
       </div>
 
       {/* Secure Certificate Upload Zone */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 sm:p-6">
+      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2.5">
             <UploadCloud className="h-5 w-5 text-cyan-400" />
@@ -539,7 +539,7 @@ export const StudentDashboard: React.FC = () => {
                 <article
                   key={cert.id}
                   onClick={() => setInspectCert(cert)}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 shadow-lg transition-all hover:border-slate-700 hover:bg-[#111B33] cursor-pointer"
+                  className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 shadow-lg transition-all hover:border-cyan-500/40 hover:bg-[#111B33] cursor-pointer"
                 >
                   <div>
                     {/* Top badges */}
@@ -734,37 +734,37 @@ export const StudentDashboard: React.FC = () => {
               </h4>
               <dl className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                 <div>
-                  <dt className="text-slate-500">Producer</dt>
+                  <dt className="text-slate-300">Producer</dt>
                   <dd className="mt-0.5 font-mono text-slate-200 break-words">
                     {inspectCert.pdfMetadata.producer}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Creator</dt>
+                  <dt className="text-slate-300">Creator</dt>
                   <dd className="mt-0.5 font-mono text-slate-200 break-words">
                     {inspectCert.pdfMetadata.creator}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Created Date</dt>
+                  <dt className="text-slate-300">Created Date</dt>
                   <dd className="mt-0.5 font-mono text-slate-200">
                     {new Date(inspectCert.pdfMetadata.createdDate).toLocaleString()}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Modified Date</dt>
+                  <dt className="text-slate-300">Modified Date</dt>
                   <dd className="mt-0.5 font-mono text-slate-200">
                     {new Date(inspectCert.pdfMetadata.modifiedDate).toLocaleString()}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Embedded Font Count</dt>
+                  <dt className="text-slate-300">Embedded Font Count</dt>
                   <dd className="mt-0.5 font-mono text-slate-200">
                     {inspectCert.pdfMetadata.fontCount}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Digital Signature</dt>
+                  <dt className="text-slate-300">Digital Signature</dt>
                   <dd className="mt-0.5 font-mono text-slate-200">
                     {inspectCert.signatureAlgorithm} ({inspectCert.signatureStatus})
                   </dd>
@@ -779,13 +779,13 @@ export const StudentDashboard: React.FC = () => {
               </h4>
               <div className="mt-2 space-y-2 text-xs">
                 <div>
-                  <span className="text-slate-500">SHA-256 Hash:</span>
+                  <span className="text-slate-300">SHA-256 Hash:</span>
                   <p className="mt-0.5 break-all font-mono text-emerald-300">
                     {inspectCert.sha256Hash}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">
+                  <span className="text-slate-300">
                     Blockchain Tx Hash (Block #{inspectCert.blockIndex} •{' '}
                     {inspectCert.ledgerMode}):
                   </span>
@@ -821,7 +821,7 @@ export const StudentDashboard: React.FC = () => {
                   ))}
                 </ul>
               )}
-              <p className="mt-3 text-[11px] italic text-slate-500">
+              <p className="mt-3 text-[11px] italic text-slate-300">
                 Risk assessment indicator only — not definitive proof of forgery.
               </p>
             </div>
@@ -981,7 +981,7 @@ export const StudentDashboard: React.FC = () => {
                       <div className="mt-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs font-semibold text-cyan-300 break-all">
                         {shareConfig.shareToken}
                       </div>
-                      <div className="mt-1 text-[10px] text-slate-500">
+                      <div className="mt-1 text-[10px] text-slate-300">
                         Expires: {new Date(shareConfig.expiresAt).toLocaleString()}
                       </div>
                     </div>

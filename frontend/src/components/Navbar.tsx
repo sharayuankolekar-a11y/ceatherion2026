@@ -101,10 +101,10 @@ export const Navbar: React.FC = () => {
                 ? 'Connected to Express backend at localhost:5000. Click to re-check.'
                 : 'Backend unreachable — running in standalone browser sandbox with real SHA-256 hashing. Click to re-check.'
             }
-            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
               liveBackend
                 ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                : 'border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
             }`}
           >
             <span
@@ -113,11 +113,13 @@ export const Navbar: React.FC = () => {
                   ? 'bg-cyan-400 animate-ping'
                   : liveBackend
                     ? 'bg-emerald-400'
-                    : 'bg-amber-400'
+                    : 'bg-cyan-400'
               }`}
             />
             <Radio className="h-3.5 w-3.5 hidden sm:inline" />
-            <span>{liveBackend ? 'Live Backend' : 'Sandbox Mode'}</span>
+            <span>
+              {liveBackend ? 'Live Server Connected' : 'Local Crypto Engine'}
+            </span>
           </button>
 
           {/* Mobile/Tablet Hamburger */}

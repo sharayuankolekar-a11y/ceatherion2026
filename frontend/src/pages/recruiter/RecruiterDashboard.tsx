@@ -171,7 +171,7 @@ export const RecruiterDashboard: React.FC = () => {
       </div>
 
       {/* Dual Verification Input Panel */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 sm:p-6">
+      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex flex-wrap gap-2 border-b border-slate-800 pb-4">
           <button
             type="button"
@@ -323,7 +323,7 @@ export const RecruiterDashboard: React.FC = () => {
       {!loading && report && (
         <section className="mt-8 space-y-6">
           {/* Report Summary Header */}
-          <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/95 p-5 sm:p-6">
+          <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/95 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -415,7 +415,7 @@ export const RecruiterDashboard: React.FC = () => {
             </div>
 
             {/* 2. SHA-256 Fingerprint Comparison */}
-            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 lg:col-span-2">
+            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 lg:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono text-xs text-slate-400">
                   02 &amp; 03 • SHA-256 FINGERPRINT &amp; HASH COMPARISON RESULT
@@ -493,7 +493,7 @@ export const RecruiterDashboard: React.FC = () => {
           {/* Points 4, 5, 6: Digital Signature, Issuer Trust, Blockchain Ledger */}
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
             {/* 4. Digital Signature Status */}
-            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5">
+            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-slate-400">
                   04 • DIGITAL SIGNATURE
@@ -509,13 +509,13 @@ export const RecruiterDashboard: React.FC = () => {
               </div>
               <dl className="mt-3 space-y-2 text-xs">
                 <div>
-                  <dt className="text-slate-500">Algorithm</dt>
+                  <dt className="text-slate-300">Algorithm</dt>
                   <dd className="font-mono text-slate-200">
                     {report.digitalSignatureStatus.algorithm}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Signature Fingerprint</dt>
+                  <dt className="text-slate-300">Signature Fingerprint</dt>
                   <dd className="break-all font-mono text-slate-300">
                     {report.digitalSignatureStatus.signatureFingerprint}
                   </dd>
@@ -527,7 +527,7 @@ export const RecruiterDashboard: React.FC = () => {
             </div>
 
             {/* 5. Issuer Trust Status */}
-            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5">
+            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-slate-400">
                   05 • ISSUER TRUST STATUS
@@ -550,7 +550,7 @@ export const RecruiterDashboard: React.FC = () => {
             </div>
 
             {/* 6. Blockchain Ledger Record */}
-            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 md:col-span-2 lg:col-span-1">
+            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 md:col-span-2 lg:col-span-1">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-slate-400">
                   06 • BLOCKCHAIN RECORD
@@ -567,13 +567,13 @@ export const RecruiterDashboard: React.FC = () => {
               </div>
               <dl className="mt-3 space-y-2 text-xs">
                 <div>
-                  <dt className="text-slate-500">Current Block / Tx Hash</dt>
+                  <dt className="text-slate-300">Current Block / Tx Hash</dt>
                   <dd className="break-all font-mono text-slate-200">
                     {report.blockchainRecordStatus.currentBlockHash}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Previous Block Hash</dt>
+                  <dt className="text-slate-300">Previous Block Hash</dt>
                   <dd className="break-all font-mono text-slate-400">
                     {report.blockchainRecordStatus.previousBlockHash}
                   </dd>
@@ -585,7 +585,7 @@ export const RecruiterDashboard: React.FC = () => {
           {/* Points 7, 8, 9, 10: PDF Metadata, Anomalies, AI Fraud-Risk, Revocation */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             {/* 7. PDF Metadata Analysis */}
-            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5">
+            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-slate-400">
                   07 • PDF METADATA ANALYSIS
@@ -604,19 +604,19 @@ export const RecruiterDashboard: React.FC = () => {
               </div>
               <dl className="mt-4 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
                 <div>
-                  <dt className="text-slate-500">Creator</dt>
+                  <dt className="text-slate-300">Creator</dt>
                   <dd className="mt-0.5 font-mono text-slate-200 break-words">
                     {report.pdfMetadataAnalysis.creator}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Producer</dt>
+                  <dt className="text-slate-300">Producer</dt>
                   <dd className="mt-0.5 font-mono text-slate-200 break-words">
                     {report.pdfMetadataAnalysis.producer}
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Created Timestamp</dt>
+                  <dt className="text-slate-300">Created Timestamp</dt>
                   <dd className="mt-0.5 font-mono text-slate-200">
                     {new Date(
                       report.pdfMetadataAnalysis.createdDate
@@ -624,7 +624,7 @@ export const RecruiterDashboard: React.FC = () => {
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-slate-500">Modified Timestamp</dt>
+                  <dt className="text-slate-300">Modified Timestamp</dt>
                   <dd className="mt-0.5 font-mono text-slate-200">
                     {new Date(
                       report.pdfMetadataAnalysis.modifiedDate
@@ -642,7 +642,7 @@ export const RecruiterDashboard: React.FC = () => {
             </div>
 
             {/* 8. Document Anomaly Indicators */}
-            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5">
+            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-slate-400">
                   08 • DOCUMENT ANOMALY INDICATORS
@@ -676,7 +676,7 @@ export const RecruiterDashboard: React.FC = () => {
             </div>
 
             {/* 9. AI-Assisted Fraud-Risk Assessment */}
-            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5">
+            <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs text-slate-400">
                   09 • AI-ASSISTED FRAUD-RISK ASSESSMENT
@@ -728,7 +728,7 @@ export const RecruiterDashboard: React.FC = () => {
 
             {/* 10. Revocation Status */}
             <div
-              className={`rounded-2xl border p-5 ${
+              className={`rounded-2xl border p-5 transition-all hover:border-cyan-500/40 ${
                 report.revocationStatus.status === 'REVOKED'
                   ? 'border-rose-500/50 bg-rose-950/20'
                   : 'border-slate-800 bg-[#0F172A]/90'
@@ -738,7 +738,7 @@ export const RecruiterDashboard: React.FC = () => {
                 <span className="font-mono text-xs text-slate-400">
                   10 • REVOCATION STATUS
                 </span>
-                <span className="font-mono text-xs text-slate-500">
+                <span className="font-mono text-xs text-slate-300">
                   Checked:{' '}
                   {new Date(report.revocationStatus.checkedAt).toLocaleTimeString()}
                 </span>
@@ -767,12 +767,12 @@ export const RecruiterDashboard: React.FC = () => {
           </div>
 
           {/* 11. Security Audit Log Trail */}
-          <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5">
+          <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40">
             <div className="flex items-center justify-between">
               <span className="font-mono text-xs text-slate-400">
                 11 • SECURITY AUDIT LOG TRAIL
               </span>
-              <span className="font-mono text-xs text-slate-500">
+              <span className="font-mono text-xs text-slate-300">
                 {report.auditTrail.length} immutable events
               </span>
             </div>

@@ -257,7 +257,7 @@ export const IssuerDashboard: React.FC = () => {
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* 1. Organization Profile & Trust Verification Header */}
-      <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/95 p-5 shadow-xl sm:p-6">
+      <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/95 p-5 shadow-xl transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-4">
             <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-indigo-500/40 bg-indigo-500/15 text-indigo-300">
@@ -337,7 +337,7 @@ export const IssuerDashboard: React.FC = () => {
       {/* Main Two-Column Grid: Public Key Registration + Official Issuance Form */}
       <div className="mt-8 grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* 2. Cryptographic Public-Key Registration Panel */}
-        <section className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 sm:p-6 xl:col-span-5">
+        <section className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6 xl:col-span-5">
           <div>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -407,7 +407,7 @@ export const IssuerDashboard: React.FC = () => {
               <p className="mt-1.5 break-all font-mono text-xs text-indigo-300">
                 {profile.keyFingerprint}
               </p>
-              <p className="mt-1 font-mono text-[10px] text-slate-500">
+              <p className="mt-1 font-mono text-[10px] text-slate-300">
                 Registered:{' '}
                 {new Date(profile.keyRegisteredAt).toLocaleString()}
               </p>
@@ -450,7 +450,7 @@ export const IssuerDashboard: React.FC = () => {
         </section>
 
         {/* 3. Official Certificate Issuance & Digital Signing Form */}
-        <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 sm:p-6 xl:col-span-7">
+        <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6 xl:col-span-7">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <FileCheck2 className="h-5 w-5 text-emerald-400" />
@@ -638,7 +638,7 @@ export const IssuerDashboard: React.FC = () => {
       </div>
 
       {/* 4. Issued Certificates Ledger & Revocation Table */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 sm:p-6">
+      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2.5">
             <Layers className="h-5 w-5 text-cyan-400" />
@@ -779,7 +779,7 @@ export const IssuerDashboard: React.FC = () => {
       </section>
 
       {/* 5. Verification Activity & Security Audit Feed */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 sm:p-6">
+      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Activity className="h-5 w-5 text-emerald-400" />
@@ -1002,7 +1002,7 @@ export const IssuerDashboard: React.FC = () => {
                   </span>
                   )
                 </div>
-                <div className="mt-1 break-all font-mono text-[11px] text-slate-500">
+                <div className="mt-1 break-all font-mono text-[11px] text-slate-300">
                   SHA-256: {revokeTarget.sha256Hash}
                 </div>
               </div>
