@@ -8,8 +8,8 @@ import { safeFetchAllowlistedUrl } from './urlSecurity.js';
 
 const COURSERA_ALLOWED_HOSTNAMES = new Set(['coursera.org', 'www.coursera.org']);
 
-function decodeHtmlEntities(input: string): string {
-  return input
+function decodeHtmlEntities(input: string, collapseNewlines = true): string {
+  const decoded = input
     .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
     .replace(/&amp;/gi, '&')
@@ -17,9 +17,10 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&apos;/gi, "'")
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+    .replace(/&nbsp;/gi, ' ');
+  return collapseNewlines
+    ? decoded.replace(/\s+/g, ' ').trim()
+    : decoded.replace(/[ \t\r]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
 }
 
 function stripTags(html: string): string {
@@ -30,6 +31,51 @@ function stripTags(html: string): string {
       .replace(/<style[\s\S]*?<\/style>/gi, ' ')
       .replace(/<[^>]+>/g, ' ')
   );
+}
+
+function stripTagsPreservingBlocks(html: string): string {
+  return decodeHtmlEntities(
+    html
+      .replace(/<title[\s\S]*?<\/title>/gi, '\n')
+      .replace(/<script[\s\S]*?<\/script>/gi, '\n')
+      .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+      .replace(/<footer[\s\S]*?<\/footer>/gi, '\n')
+      .replace(/<nav[\s\S]*?<\/nav>/gi, '\n')
+      .replace(/<(?:\/(?:p|div|section|article|h[1-6]|li|tr|td|th|header)|br\s*\/?)>/gi, '\n')
+      .replace(/<[^>]+>/g, ' '),
+    false
+  );
+}
+
+function sanitizeCourseName(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const hasPageBloat = /\b(?:already enrolled|ratings\)|what you will learn|skills you will gain|coursera footer|enroll for free)\b/i.test(raw);
+  let cleaned = raw
+    .replace(/\s*\|\s*Coursera.*$/i, '')
+    .replace(/^(?:Completion|Course)\s+Certificate\s+for\s+/i, '')
+    .replace(/\s+\d(?:\.\d)?\s*\([\d,]+\s+ratings?\).*$/i, '')
+    .replace(/\s+\|\s*[\d,]+\s+already\s+enrolled.*$/i, '')
+    .replace(/\s+(?:Enroll for Free|What you will learn|Skills you will gain|Coursera Footer|©\s*\d{4}).*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Deduplicate repeated title prefix (e.g., "Introduction to Java Introduction to Java LearnQuest" -> "Introduction to Java")
+  const repeatedPrefix = cleaned.match(/^(.{3,80}?)\s+\1(?:\s+.*)?$/i);
+  if (repeatedPrefix?.[1]) {
+    cleaned = repeatedPrefix[1].trim();
+  } else if (hasPageBloat) {
+    return null;
+  }
+
+  if (
+    !cleaned ||
+    cleaned.length > 160 ||
+    /^(?:coursera|verify|completion certificate)$/i.test(cleaned) ||
+    /\b(?:already enrolled|ratings\)|what you will learn|skills you will gain|coursera footer)\b/i.test(cleaned)
+  ) {
+    return null;
+  }
+  return cleaned;
 }
 
 function extractMetaContent(html: string, key: string): string | null {
@@ -88,17 +134,18 @@ function parseCourseraHtml(html: string, url: string): OfficialCredentialRecord 
     : null;
 
   const visibleText = stripTags(html);
+  const blockText = stripTagsPreservingBlocks(html);
 
   // Common Coursera verification text: "Completed by <Name>" or "<Name>'s account is verified. Coursera certifies their successful completion of <Course>"
   let holderName = ldHolder;
-  let courseName = ldCourse;
+  let courseName = sanitizeCourseName(ldCourse);
 
-  const verifiedSentence = visibleText.match(
-    /([A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,5})'s account is verified\.\s*Coursera certifies their successful completion of\s+(.+?)(?:\s+Certificate\s*ID|\s+Verify|\s*$)/
+  const verifiedSentence = blockText.match(
+    /([A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,5})'s account is verified\.\s*Coursera certifies their successful completion of\s+([^\n]+)/
   );
   if (verifiedSentence) {
     holderName = holderName ?? verifiedSentence[1]?.trim() ?? null;
-    courseName = courseName ?? verifiedSentence[2]?.trim() ?? null;
+    courseName = courseName ?? sanitizeCourseName(verifiedSentence[2]);
   }
 
   if (!holderName) {
@@ -115,13 +162,7 @@ function parseCourseraHtml(html: string, url: string): OfficialCredentialRecord 
   }
 
   if (!courseName) {
-    const courseFromTitle = (ogTitle ?? titleText)
-      ?.replace(/\s*\|\s*Coursera.*$/i, '')
-      .replace(/^(?:Completion|Course)\s+Certificate\s+for\s+/i, '')
-      .trim();
-    if (courseFromTitle && !/^coursera$/i.test(courseFromTitle) && !/verify/i.test(courseFromTitle)) {
-      courseName = courseFromTitle;
-    }
+    courseName = sanitizeCourseName(ogTitle) ?? sanitizeCourseName(titleText);
   }
 
   if (!holderName && !courseName) {

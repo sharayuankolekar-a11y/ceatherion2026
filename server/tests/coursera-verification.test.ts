@@ -554,4 +554,63 @@ describe('CERTISHIELD Coursera & Cybersecurity Verification Pipeline', () => {
     expect(missingCourse.extractedDetails.courseName).toBeNull();
     expect(missingCourse.finalStatus).toBe('INCONCLUSIVE');
   });
+
+  it('TEST 14: Isolates official Coursera courseName from ratings, skills, and footer content', async () => {
+    const realRawText = [
+      'O c t 1 8 , 2 0 2 5',
+      'Suhas S Pai',
+      'Introduction to Java',
+      'an online course authorized by LearnQuest and offered through Coursera',
+      'has successfully completed',
+      'Verify at:',
+      'https://coursera.org/verify/EFP1Z97T24O0',
+    ].join('\n');
+
+    const fullPageCourseraHtml = `
+      <!doctype html>
+      <html>
+        <head><title>Coursera</title></head>
+        <body>
+          <div>Completed by Suhas S Pai October 18, 2025 11 hours (approximately) Suhas S Pai&#x27;s account is verified. Coursera certifies their successful completion of Introduction to Java Introduction to Java LearnQuest 4.6 (2,260 ratings) | 136,708 already enrolled Enroll for Free What you will learn Describe the Java product offerings. Skills you will gain Category: Object Oriented Programming (OOP) Coursera Footer © 2026 Coursera Inc. All rights reserved.</div>
+        </body>
+      </html>
+    `;
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(fullPageCourseraHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    const pdf = makeMinimalPdf('Coursera Certificate');
+
+    const genuine = await runCompleteCertificateVerification('cert-14a', pdf, {
+      parser: makeTextParser(realRawText),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(genuine.officialVerification.officialRecord?.holderName).toBe('Suhas S Pai');
+    expect(genuine.officialVerification.officialRecord?.courseName).toBe('Introduction to Java');
+    expect(genuine.finalStatus).toBe('VERIFIED');
+
+    const alteredCourse = await runCompleteCertificateVerification('cert-14b', pdf, {
+      parser: makeTextParser(realRawText.replace('Introduction to Java', 'Advanced Rust')),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(alteredCourse.finalStatus).toBe('SUSPICIOUS');
+
+    // Ambiguous / bloat-only course section with no title meta -> courseName is null -> INCONCLUSIVE
+    const ambiguousHtml = `
+      <!doctype html>
+      <html>
+        <head><title>Coursera</title></head>
+        <body>
+          <div>Completed by Suhas S Pai October 18, 2025 Suhas S Pai&#x27;s account is verified. Coursera certifies their successful completion of LearnQuest 4.6 (2,260 ratings) | 136,708 already enrolled Enroll for Free What you will learn Coursera Footer</div>
+        </body>
+      </html>
+    `;
+    const ambiguousFetch: typeof fetch = async () =>
+      new Response(ambiguousHtml, { status: 200, headers: { 'content-type': 'text/html' } });
+    const ambiguous = await runCompleteCertificateVerification('cert-14c', pdf, {
+      parser: makeTextParser(realRawText),
+      adapterOptions: { fetchFn: ambiguousFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(ambiguous.officialVerification.officialRecord?.courseName).toBeNull();
+    expect(ambiguous.finalStatus).toBe('INCONCLUSIVE');
+  });
 });
