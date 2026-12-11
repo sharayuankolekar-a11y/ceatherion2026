@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { env } from './config/env.js';
+import { buildHelmetOptions } from './config/security.js';
 import { rateLimiter } from './middleware/rateLimiter.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { healthRouter } from './routes/health.routes.js';
@@ -16,9 +17,9 @@ import { auditRouter } from './routes/audit.routes.js';
 
 export const app = express();
 app.disable('x-powered-by'); app.set('trust proxy', 1);
-app.use(helmet()); app.use(cors({ origin: [...new Set(['http://localhost:5173', ...env.CORS_ORIGIN.split(',').map(s => s.trim())])], credentials: true }));
+app.use(helmet(buildHelmetOptions(env.SUPABASE_URL))); app.use(cors({ origin: [...new Set(['http://localhost:5173', ...env.CORS_ORIGIN.split(',').map(s => s.trim())])], credentials: true }));
 app.use(express.json({ limit: '128kb' })); app.use(rateLimiter());
-app.use('/api/health', healthRouter); app.use('/api/certificates', certificateRouter); app.use('/api/verification', verificationRouter); app.use('/api/issuers', issuerRouter); app.use('/api/blockchain', blockchainRouter); app.use('/api/audit', auditRouter);
+app.use('/api/health', healthRouter); app.use('/api/certificates', certificateRouter); app.use('/api/verification', verificationRouter); app.use('/api/issuers', issuerRouter); app.use('/api/issuer', issuerRouter); app.use('/api/blockchain', blockchainRouter); app.use('/api/audit', auditRouter);
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../');
 const frontendDist = resolve(repositoryRoot, 'frontend', 'dist');

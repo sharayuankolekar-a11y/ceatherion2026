@@ -1167,7 +1167,9 @@ function appendIssuerAuditEvent(
 
 export async function getIssuerProfile(): Promise<IssuerOrganizationProfile> {
   try {
-    const res = await fetch(`${API_BASE_URL}/issuer/organization`);
+    const res = await fetch(`${API_BASE_URL}/issuers/organization`, {
+      headers: await authHeaders(),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as IssuerOrganizationProfile;
     setBackendMode(true);
@@ -1287,7 +1289,9 @@ export async function getIssuerIssuedCertificates(): Promise<
   CertificateRecord[]
 > {
   try {
-    const res = await fetch(`${API_BASE_URL}/issuer/certificates`);
+    const res = await fetch(`${API_BASE_URL}/issuers/certificates`, {
+      headers: await authHeaders(),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as CertificateRecord[];
     setBackendMode(true);
@@ -1303,7 +1307,9 @@ export async function getIssuerIssuedCertificates(): Promise<
 
 export async function getIssuerAuditFeed(): Promise<IssuerAuditEvent[]> {
   try {
-    const res = await fetch(`${API_BASE_URL}/issuer/audit`);
+    const res = await fetch(`${API_BASE_URL}/issuers/audit`, {
+      headers: await authHeaders(),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as IssuerAuditEvent[];
     setBackendMode(true);

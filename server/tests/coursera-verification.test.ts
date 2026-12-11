@@ -338,4 +338,33 @@ describe('CERTISHIELD Coursera & Cybersecurity Verification Pipeline', () => {
     expect(redacted.officialVerification.officialRecord?.holderName).toBe('[REDACTED BY CANDIDATE]');
     expect(redacted.extractedDetails.courseName?.raw).toBe('Java Programming');
   });
+
+  it('TEST 9: Helmet CSP allows Supabase connect-src without wildcards and issuer routes enforce auth instead of 404', async () => {
+    const origEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'production';
+    const srv = app.listen(0);
+    try {
+      const port = (srv.address() as AddressInfo).port;
+      const healthRes = await fetch(`http://127.0.0.1:${port}/api/health`);
+      expect(healthRes.status).toBe(200);
+      const csp = healthRes.headers.get('content-security-policy') ?? '';
+      expect(csp).toContain("connect-src 'self' https://ijadlhvhqpaxebgnwhuh.supabase.co wss://ijadlhvhqpaxebgnwhuh.supabase.co");
+      expect(csp).not.toContain('connect-src *');
+
+      for (const path of [
+        '/api/issuers/organization',
+        '/api/issuers/certificates',
+        '/api/issuers/audit',
+        '/api/issuer/organization',
+        '/api/issuer/certificates',
+        '/api/issuer/audit',
+      ]) {
+        const res = await fetch(`http://127.0.0.1:${port}${path}`);
+        expect(res.status).toBe(401);
+      }
+    } finally {
+      srv.close();
+      process.env.NODE_ENV = origEnv;
+    }
+  });
 });

@@ -6,7 +6,7 @@ import { privateKeyProvider, issuerSigningProvider } from '../services/signature
 import { issuerKeyRepository } from '../repositories/issuerKeys.js';
 import { signatureRepository } from '../repositories/signatures.js';
 import { certificateRepository } from '../repositories/certificates.js';
-import { createAuditLog } from '../services/audit/audit.js';
+import { createAuditLog, getAuditLogs } from '../services/audit/audit.js';
 import { ledgerRepository } from '../services/blockchain/ledger.js';
 import { pdfUpload, validatePdfBuffer } from '../middleware/uploadSecurity.js';
 import { deleteCertificate, uploadCertificate } from '../services/storage/storage.js';
@@ -169,5 +169,51 @@ issuerRouter.post('/:id/reissue', authorizeIssuerProfile, pdfUpload.single('file
       throw new Error('Previous certificate is REVOKED and replacement is saved, but a later hash, ledger, revocation, or audit write failed; preserve both certificates and reconcile before retrying', { cause: error });
     }
     return res.status(201).json({ id: replacement.id, previousCertificateId: previous.id, sha256, status: replacement.status, createdAt: replacement.createdAt });
+  } catch (e) { next(e); }
+});
+
+issuerRouter.get('/organization', authorizeIssuerProfile, async (req, res, next) => {
+  try {
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'READ', getOrganizationSelection(req));
+    const activeKey = await issuerKeyRepository.getActiveForIssuer(authorization.organization.id);
+    const keyFingerprint = activeKey
+      ? createHash('sha256').update(activeKey.publicKey).digest('hex').slice(0, 32)
+      : '';
+    return res.json({
+      organizationId: authorization.organization.id,
+      name: authorization.organization.id,
+      domain: '',
+      registrationNumber: authorization.organization.id,
+      approvalStatus:
+        authorization.organization.approvalStatus === 'APPROVED'
+          ? 'APPROVED_TRUSTED_ISSUER'
+          : 'PENDING_SUPER_ADMIN_APPROVAL',
+      keyAlgorithm: 'Ed25519',
+      publicKeyPem: activeKey?.publicKey ?? '',
+      keyFingerprint,
+      keyRegisteredAt: activeKey?.createdAt ?? '',
+    });
+  } catch (e) { next(e); }
+});
+
+issuerRouter.get('/certificates', authorizeIssuerProfile, async (req, res, next) => {
+  try {
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'READ', getOrganizationSelection(req));
+    const all = await certificateRepository.list();
+    const visible = all
+      .filter(c => c.issuerId === authorization.organization.id)
+      .map(({ storageKey: _key, ...rest }) => rest);
+    return res.json(visible);
+  } catch (e) { next(e); }
+});
+
+issuerRouter.get('/audit', authorizeIssuerProfile, async (req, res, next) => {
+  try {
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'READ', getOrganizationSelection(req));
+    const logs = await getAuditLogs(100);
+    const visible = logs.filter(
+      log => log.actorId === req.user!.id || log.metadata?.issuerOrganizationId === authorization.organization.id
+    );
+    return res.json(visible);
   } catch (e) { next(e); }
 });
