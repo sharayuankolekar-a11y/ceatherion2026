@@ -85,6 +85,7 @@ export interface IssueOfficialCertificatePayload {
   title: string;
   documentType: DocumentType;
   cgpaOrGrade: string;
+  issuerName?: string;
   file: File;
 }
 

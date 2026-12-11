@@ -8,7 +8,7 @@ import { StudentDashboard } from './pages/student/StudentDashboard';
 export function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-[#060A13] text-slate-100">
+      <div className="min-h-screen bg-[#090D16] text-gray-100">
         <Navbar />
         <main>
           <Routes>

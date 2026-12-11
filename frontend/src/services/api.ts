@@ -327,153 +327,7 @@ async function computeTextSha256(input: string): Promise<string> {
   return 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 }
 
-const INITIAL_SANDBOX_CERTIFICATES: CertificateRecord[] = [
-  {
-    id: 'cert-degree-001',
-    title: 'B.Tech Computer Science & Engineering Degree',
-    documentType: 'Degree',
-    issuerName: 'National Institute of Technology (NIT) Pune',
-    isTrustedIssuer: true,
-    uploadedAt: '2026-08-18T10:15:00.000Z',
-    fileName: 'NIT_Pune_BTech_CSE_Degree_2026.pdf',
-    sha256Hash:
-      '7a9f3e21b84c09d6e4f2a15c8b70d3946e2a1f8c5b4d3e2a1908f7e6d5c4b3a2',
-    signatureStatus: 'VALID',
-    signatureAlgorithm: 'Ed25519-SHA256',
-    blockchainTxHash:
-      '0x9b4f21c8a7d6e50134f8c9a2e1d0b7c6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0',
-    blockIndex: 1482,
-    previousBlockHash:
-      '0x3e81a09b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f',
-    ledgerMode: 'ETHEREUM_TESTNET',
-    revocationStatus: 'ACTIVE',
-    fraudRiskScore: 4,
-    anomalies: [],
-    pdfMetadata: {
-      producer: 'NIT Academic ERP Signer v4.2 (iText Core)',
-      creator: 'NIT Controller of Examinations',
-      createdDate: '2026-06-22T09:30:00.000Z',
-      modifiedDate: '2026-06-22T09:30:04.000Z',
-      fontCount: 4,
-    },
-    studentName: 'Sharayu Deshmukh',
-    credentialCode: 'NITP-CSE-2026-0419',
-    signatureFingerprint: 'ed25519:4f88c219a0e3...91b7e4',
-    thresholdSummary: 'Verified First Class with Distinction (CGPA >= 8.5)',
-    shareToken: 'CS-VALID-DEGREE-2026',
-  },
-  {
-    id: 'cert-coursera-002',
-    title: 'Google Cloud Architecture Specialization (Coursera)',
-    documentType: 'Google Cloud',
-    issuerName: 'Self-Submitted (Unverified External PDF)',
-    isTrustedIssuer: false,
-    uploadedAt: '2026-09-05T14:42:00.000Z',
-    fileName: 'Coursera_GCP_Architect_Certificate.pdf',
-    sha256Hash:
-      '3d18c4b9e2057a1f6c8d9e0a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c',
-    signatureStatus: 'UNSIGNED',
-    signatureAlgorithm: 'NONE (Unsigned Student Submission)',
-    blockchainTxHash:
-      '0x4c7e12d9b8a7f60312e4d5c6b7a8f9e0d1c2b3a4f5e6d7c8b9a0f1e2d3c4b5a6',
-    blockIndex: 1495,
-    previousBlockHash:
-      '0x9b4f21c8a7d6e50134f8c9a2e1d0b7c6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0',
-    ledgerMode: 'LOCAL_SIMULATED',
-    revocationStatus: 'ACTIVE',
-    fraudRiskScore: 18,
-    anomalies: [
-      'No registered issuer cryptographic signature attached (student-uploaded file)',
-    ],
-    pdfMetadata: {
-      producer: 'Skia/PDF m124 Google Docs Renderer',
-      creator: 'Coursera Certificate Generator',
-      createdDate: '2026-08-30T11:12:00.000Z',
-      modifiedDate: '2026-08-30T11:12:00.000Z',
-      fontCount: 3,
-    },
-    studentName: 'Sharayu Deshmukh',
-    credentialCode: 'COURSERA-GCP-883920',
-    signatureFingerprint: 'N/A — Student Self-Submission',
-    thresholdSummary: 'Completion Certificate Verified by Student Hash Anchor',
-    shareToken: 'CS-UNSIGNED-COURSERA-2026',
-  },
-  {
-    id: 'cert-tampered-003',
-    title: 'Semester VI Consolidated Marksheet',
-    documentType: 'Marksheet',
-    issuerName: 'State Technical Examination Board (Unverified Claim)',
-    isTrustedIssuer: false,
-    uploadedAt: '2026-10-12T17:20:00.000Z',
-    fileName: 'Sem6_Marksheet_Edited_Final.pdf',
-    sha256Hash:
-      '9f4e2d1c8b7a6958473625140f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6',
-    signatureStatus: 'INVALID',
-    signatureAlgorithm: 'RSA-PSS-2048',
-    blockchainTxHash:
-      '0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809',
-    blockIndex: 1503,
-    previousBlockHash:
-      '0x4c7e12d9b8a7f60312e4d5c6b7a8f9e0d1c2b3a4f5e6d7c8b9a0f1e2d3c4b5a6',
-    ledgerMode: 'LOCAL_SIMULATED',
-    revocationStatus: 'ACTIVE',
-    fraudRiskScore: 86,
-    anomalies: [
-      'PDF Producer metadata indicates Adobe Photoshop CC 24.5 editing software',
-      'Modification timestamp occurs 14 months after initial document creation',
-      'Abnormal font fragmentation detected (19 embedded font subsets)',
-      'Digital signature digest failed validation against claimed issuer key',
-    ],
-    pdfMetadata: {
-      producer: 'Adobe Photoshop CC 24.5 (Windows)',
-      creator: 'University ERP Export / Modified via Acrobat Pro',
-      createdDate: '2025-07-10T08:05:00.000Z',
-      modifiedDate: '2026-09-24T22:41:19.000Z',
-      fontCount: 19,
-    },
-    studentName: 'Sharayu Deshmukh',
-    credentialCode: 'STEB-2025-SEM6-7712',
-    signatureFingerprint: 'rsa2048:INVALID_DIGEST_00x9a',
-    thresholdSummary: 'Flagged for Forensic Inspection',
-    shareToken: 'CS-TAMPERED-MARKSHEET-2026',
-  },
-  {
-    id: 'cert-revoked-004',
-    title: 'Enterprise Cybersecurity Specialist Bootcamp',
-    documentType: 'Professional',
-    issuerName: 'Apex Cyber Academy',
-    isTrustedIssuer: true,
-    uploadedAt: '2026-07-02T09:00:00.000Z',
-    fileName: 'Apex_Cyber_Bootcamp_Diploma.pdf',
-    sha256Hash:
-      '5e8a9c7d6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e',
-    signatureStatus: 'VALID',
-    signatureAlgorithm: 'Ed25519-SHA256',
-    blockchainTxHash:
-      '0x8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d7c',
-    blockIndex: 1460,
-    previousBlockHash:
-      '0x00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff',
-    ledgerMode: 'ETHEREUM_TESTNET',
-    revocationStatus: 'REVOKED',
-    fraudRiskScore: 62,
-    anomalies: [
-      'Credential status is REVOKED on blockchain registry (Notice #REV-2026-091)',
-    ],
-    pdfMetadata: {
-      producer: 'Apex Credential Engine v2.1',
-      creator: 'Apex Registrar',
-      createdDate: '2026-07-01T16:00:00.000Z',
-      modifiedDate: '2026-07-01T16:00:02.000Z',
-      fontCount: 5,
-    },
-    studentName: 'Sharayu Deshmukh',
-    credentialCode: 'APEX-SEC-2026-310',
-    signatureFingerprint: 'ed25519:91e20a7b...44c1d0',
-    thresholdSummary: 'Credential Revoked by Issuing Authority',
-    shareToken: 'CS-REVOKED-CRED-2026',
-  },
-];
+const INITIAL_SANDBOX_CERTIFICATES: CertificateRecord[] = [];
 
 function loadSandboxCertificates(): CertificateRecord[] {
   try {
@@ -483,16 +337,16 @@ function loadSandboxCertificates(): CertificateRecord[] {
         SANDBOX_STORAGE_KEY,
         JSON.stringify(INITIAL_SANDBOX_CERTIFICATES)
       );
-      return [...INITIAL_SANDBOX_CERTIFICATES];
+      return [];
     }
     const parsed = JSON.parse(raw) as CertificateRecord[];
-    if (Array.isArray(parsed) && parsed.length > 0) {
+    if (Array.isArray(parsed)) {
       return parsed;
     }
   } catch {
     // Ignore storage read errors in restricted environments
   }
-  return [...INITIAL_SANDBOX_CERTIFICATES];
+  return [];
 }
 
 function saveSandboxCertificates(records: CertificateRecord[]): void {
@@ -1584,32 +1438,7 @@ MCowBQYDK2VwAyEA9xK4mN7pQrT8vW2zX1cB6nM0kL5jH3gF2dS8aP4wQ1Y=
   keyRegisteredAt: '2026-06-01T09:00:00.000Z',
 };
 
-const INITIAL_ISSUER_AUDIT_FEED: IssuerAuditEvent[] = [
-  {
-    id: 'audit-init-1',
-    actor: 'University Admin (Canara Engineering College)',
-    action: 'Registered Ed25519 Institutional Verification Public Key',
-    targetCertificate: 'ORG-CEC-2026-01',
-    timestamp: '2026-06-01T09:00:00.000Z',
-    outcome: 'SUCCESS',
-  },
-  {
-    id: 'audit-init-2',
-    actor: 'National Institute of Technology (NIT) Pune',
-    action: 'Issued & Signed B.Tech CSE Degree',
-    targetCertificate: 'cert-degree-001 (CS-VALID-DEGREE-2026)',
-    timestamp: '2026-08-18T10:15:00.000Z',
-    outcome: 'SUCCESS',
-  },
-  {
-    id: 'audit-init-3',
-    actor: 'Apex Cyber Academy',
-    action: 'Revoked Credential (#REV-2026-091)',
-    targetCertificate: 'cert-revoked-004 (CS-REVOKED-CRED-2026)',
-    timestamp: '2026-09-14T11:30:00.000Z',
-    outcome: 'ALERT',
-  },
-];
+const INITIAL_ISSUER_AUDIT_FEED: IssuerAuditEvent[] = [];
 
 function loadIssuerProfile(): IssuerOrganizationProfile {
   try {
@@ -1858,11 +1687,12 @@ export async function issueOfficialCertificate(
     });
 
     const issuer = loadIssuerProfile();
+    const resolvedIssuerName = payload.issuerName?.trim() || issuer.name;
     return {
       id: uploaded.id,
       title: payload.title.trim(),
       documentType: payload.documentType,
-      issuerName: issuer.name,
+      issuerName: resolvedIssuerName,
       isTrustedIssuer: true,
       uploadedAt: uploaded.createdAt,
       fileName: payload.file.name,
@@ -1877,7 +1707,7 @@ export async function issueOfficialCertificate(
       fraudRiskScore: 0,
       anomalies: [],
       pdfMetadata: {
-        producer: `${issuer.name} Official Credential Signer`,
+        producer: `${resolvedIssuerName} Official Credential Signer`,
         creator: `Registrar (${issuer.organizationId})`,
         createdDate: uploaded.createdAt,
         modifiedDate: uploaded.createdAt,
@@ -1920,12 +1750,13 @@ export async function issueOfficialCertificate(
     const sigAlgoLabel =
       issuer.keyAlgorithm === 'RSA-2048' ? 'RSA-PSS-2048' : 'Ed25519-SHA256';
     const isApproved = issuer.approvalStatus === 'APPROVED_TRUSTED_ISSUER';
+    const resolvedIssuerName = payload.issuerName?.trim() || issuer.name;
 
     const issuedRecord: CertificateRecord = {
       id: newId,
       title: payload.title.trim(),
       documentType: payload.documentType,
-      issuerName: issuer.name,
+      issuerName: resolvedIssuerName,
       isTrustedIssuer: isApproved,
       uploadedAt: nowIso,
       fileName: payload.file.name,
@@ -1940,7 +1771,7 @@ export async function issueOfficialCertificate(
       fraudRiskScore: 2,
       anomalies: [],
       pdfMetadata: {
-        producer: `${issuer.name} Official Credential Signer`,
+        producer: `${resolvedIssuerName} Official Credential Signer`,
         creator: `Registrar (${issuer.organizationId})`,
         createdDate: nowIso,
         modifiedDate: nowIso,
@@ -1954,8 +1785,8 @@ export async function issueOfficialCertificate(
         .toUpperCase()}`,
       signatureFingerprint: `${issuer.keyAlgorithm.toLowerCase()}:${sigSeed.slice(0, 14)}...${sigSeed.slice(-6)}`,
       thresholdSummary: payload.cgpaOrGrade.trim()
-        ? `Officially Verified (${payload.cgpaOrGrade.trim()}) by ${issuer.name}`
-        : `Officially Issued & Signed by ${issuer.name}`,
+        ? `Officially Verified (${payload.cgpaOrGrade.trim()}) by ${resolvedIssuerName}`
+        : `Officially Issued & Signed by ${resolvedIssuerName}`,
       shareToken,
     };
 
