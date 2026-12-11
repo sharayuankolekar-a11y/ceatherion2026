@@ -4,6 +4,7 @@ import { promisify } from 'node:util';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inflateSync } from 'node:zlib';
 import { PDFParse } from 'pdf-parse';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
@@ -37,12 +38,35 @@ function decodePdfLiteral(value: string) {
   if (unescaped.charCodeAt(0) === 0xfe && unescaped.charCodeAt(1) === 0xff) { let out = ''; for (let i = 2; i + 1 < unescaped.length; i += 2) out += String.fromCharCode((unescaped.charCodeAt(i) << 8) | unescaped.charCodeAt(i + 1)); return out; }
   return unescaped;
 }
-function extractUncompressedText(buffer: Buffer) {
-  const source = buffer.toString('latin1'); const output: string[] = [];
-  for (const stream of source.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
-    const content = stream[1] ?? ''; if (!/\bBT\b/.test(content) || !/\bTj\b|\bTJ\b/.test(content)) continue;
-    for (const match of content.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)) output.push(decodePdfLiteral(match[1] ?? ''));
-    for (const array of content.matchAll(/\[((?:\\.|[^\]])*)\]\s*TJ/g)) for (const item of (array[1] ?? '').matchAll(/\(((?:\\.|[^\\)])*)\)/g)) output.push(decodePdfLiteral(item[1] ?? ''));
+function extractTextOperatorsFromStream(content: string, output: string[]) {
+  if (!/\bBT\b/.test(content) || !/\bTj\b|\bTJ\b/.test(content)) return;
+  for (const match of content.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)) output.push(decodePdfLiteral(match[1] ?? ''));
+  for (const array of content.matchAll(/\[((?:\\.|[^\]])*)\]\s*TJ/g)) {
+    for (const item of (array[1] ?? '').matchAll(/\(((?:\\.|[^\\)])*)\)/g)) output.push(decodePdfLiteral(item[1] ?? ''));
+  }
+}
+export function extractPdfStreamText(buffer: Buffer): string {
+  const source = buffer.toString('latin1');
+  const output: string[] = [];
+  for (const match of source.matchAll(/<<([\s\S]*?)>>\s*stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    const dict = match[1] ?? '';
+    const rawStream = match[2] ?? '';
+    if (/\/FlateDecode\b/.test(dict)) {
+      if (rawStream.length > 2_000_000) continue;
+      try {
+        const inflated = inflateSync(Buffer.from(rawStream, 'latin1'), { maxOutputLength: 2_000_000 }).toString('latin1');
+        extractTextOperatorsFromStream(inflated, output);
+      } catch {
+        // Ignore corrupt or non-zlib streams
+      }
+    } else {
+      extractTextOperatorsFromStream(rawStream, output);
+    }
+  }
+  if (!output.length) {
+    for (const stream of source.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+      extractTextOperatorsFromStream(stream[1] ?? '', output);
+    }
   }
   return output.join(' ').replace(/\s+/g, ' ').trim();
 }
@@ -55,21 +79,49 @@ export class PdfParseAdapter implements PdfParserAdapter {
   async inspect(buffer: Buffer, pageLimit: number, timeoutMs: number): Promise<PdfInspection> {
     if (buffer.length > env.MAX_ANALYSIS_SIZE_MB * 1024 * 1024) throw new Error('Document exceeds fraud analysis byte limit');
     validatePdfBuffer(buffer);
-    const parser = new PDFParse({ data: buffer, stopAtErrors: true, maxImageSize: 20_000_000, isEvalSupported: false, enableXfa: false });
+    const parser = new PDFParse({ data: Buffer.from(buffer), stopAtErrors: false, maxImageSize: 20_000_000, isEvalSupported: false, enableXfa: false });
     try {
-      const info = await timeout(parser.getInfo({ parsePageInfo: true, first: pageLimit }), timeoutMs, 'PDF metadata parsing timed out');
-      const pageCount = Math.max(0, Number(info.total) || 0);
-      const [textResult, imageResult] = await Promise.all([
-        timeout(parser.getText({ first: pageLimit }), timeoutMs, 'PDF text extraction timed out'),
-        timeout(parser.getImage({ first: Math.min(pageLimit, 5), imageThreshold: 24, imageBuffer: false, imageDataUrl: false }), timeoutMs, 'PDF image inspection timed out')
-      ]);
-      const dateNode = typeof info.getDateNode === 'function' ? info.getDateNode() : {};
+      let info: Awaited<ReturnType<typeof parser.getInfo>> | undefined;
+      let textResult: Awaited<ReturnType<typeof parser.getText>> | undefined;
+      let imageResult: Awaited<ReturnType<typeof parser.getImage>> | undefined;
+      let lastError: unknown;
+
+      try {
+        info = await timeout(parser.getInfo({ parsePageInfo: true, first: pageLimit }), timeoutMs, 'PDF metadata parsing timed out');
+      } catch (e) {
+        lastError = e;
+      }
+
+      try {
+        textResult = await timeout(parser.getText({ first: pageLimit }), timeoutMs, 'PDF text extraction timed out');
+      } catch (e) {
+        lastError = e;
+      }
+
+      if (!info && !textResult) {
+        throw lastError instanceof Error ? lastError : new Error('PDF parsing failed');
+      }
+
+      try {
+        imageResult = await timeout(parser.getImage({ first: Math.min(pageLimit, 5), imageThreshold: 24, imageBuffer: false, imageDataUrl: false }), timeoutMs, 'PDF image inspection timed out');
+      } catch {
+        // Non-fatal: preserve metadata and text even if image inspection fails
+      }
+
+      const pageCount = Math.max(0, Number(info?.total) || 0);
+      const dateNode = info && typeof info.getDateNode === 'function' ? info.getDateNode() : {};
       const dates = Object.fromEntries(Object.entries(dateNode).map(([key, value]) => [key, value instanceof Date ? value.toISOString() : value]));
-      const parsedText = String(textResult.text ?? '').slice(0, 500_000); const parserHasText = parsedText.replace(/--\s*\d+\s+of\s+\d+\s*--/g, '').trim().length > 0; const fallbackText = parserHasText ? '' : extractUncompressedText(buffer);
-      return { metadata: safeMetadata(info.info as Record<string, unknown> | undefined, dates, info.fingerprints), pageCount,
-        pageInfo: (info.pages ?? []).slice(0, pageLimit).map(page => ({ pageNumber: page.pageNumber, width: page.width, height: page.height })),
-        text: (parserHasText ? parsedText : fallbackText).slice(0, 500_000), textSource: parserHasText ? 'PDF_PARSE' : fallbackText ? 'PDF_LITERAL_FALLBACK' : 'UNAVAILABLE',
-        images: (imageResult.pages ?? []).flatMap(page => (page.images ?? []).map(image => ({ pageNumber: page.pageNumber, name: image.name, width: image.width, height: image.height, kind: String(image.kind) }))).slice(0, 100) };
+      const parsedText = String(textResult?.text ?? '').slice(0, 500_000);
+      const parserHasText = parsedText.replace(/--\s*\d+\s+of\s+\d+\s*--/g, '').trim().length > 0;
+      const fallbackText = parserHasText ? '' : extractPdfStreamText(buffer);
+      return {
+        metadata: safeMetadata(info?.info as Record<string, unknown> | undefined, dates, info?.fingerprints),
+        pageCount,
+        pageInfo: (info?.pages ?? []).slice(0, pageLimit).map(page => ({ pageNumber: page.pageNumber, width: page.width, height: page.height })),
+        text: (parserHasText ? parsedText : fallbackText).slice(0, 500_000),
+        textSource: parserHasText ? 'PDF_PARSE' : fallbackText ? 'PDF_LITERAL_FALLBACK' : 'UNAVAILABLE',
+        images: (imageResult?.pages ?? []).flatMap(page => (page.images ?? []).map(image => ({ pageNumber: page.pageNumber, name: image.name, width: image.width, height: image.height, kind: String(image.kind) }))).slice(0, 100)
+      };
     } finally { await parser.destroy(); }
   }
 }
@@ -108,7 +160,7 @@ export class TesseractCliOcrProvider implements OcrProvider {
   async extractText(buffer: Buffer): Promise<OcrResult> {
     if (buffer.length > env.MAX_ANALYSIS_SIZE_MB * 1024 * 1024) throw new Error('Document exceeds OCR byte limit');
     validatePdfBuffer(buffer);
-    const parser = new PDFParse({ data: buffer, stopAtErrors: true, maxImageSize: 20_000_000, isEvalSupported: false }); const dir = await mkdtemp(join(tmpdir(), 'certishield-ocr-')); const imagePath = join(dir, 'page.png');
+    const parser = new PDFParse({ data: new Uint8Array(buffer), stopAtErrors: false, maxImageSize: 20_000_000, isEvalSupported: false }); const dir = await mkdtemp(join(tmpdir(), 'certishield-ocr-')); const imagePath = join(dir, 'page.png');
     try {
       const rendered = await timeout(parser.getScreenshot({ partial: [1], desiredWidth: 1600, imageBuffer: true, imageDataUrl: false }), this.timeoutMs, 'OCR page rendering timed out');
       const page = rendered.pages[0]; if (!page?.data) return { text: '' };
@@ -184,13 +236,16 @@ export async function generateFraudAnalysisReport(buffer: Buffer, options: Fraud
   let inspection: PdfInspection | undefined; let parserFailure: string | undefined;
   try { inspection = await timeout(parser.inspect(buffer, options.pageLimit ?? env.MAX_ANALYSIS_PAGES, options.timeoutMs ?? env.MAX_ANALYSIS_TIMEOUT_MS), (options.timeoutMs ?? env.MAX_ANALYSIS_TIMEOUT_MS) + 500, 'Document analysis timed out'); }
   catch (error) { parserFailure = error instanceof Error && /password/i.test(error.name) ? 'PASSWORD_PROTECTED_OR_ENCRYPTED' : 'PDF_PARSER_ERROR'; }
-  const metadata = inspection?.metadata ?? {}; const structure = inspection ? analyzePdfStructure(buffer, inspection) : rawStructure; const text = inspection?.text ?? '';
+  const metadata = inspection?.metadata ?? {}; const structure = inspection ? analyzePdfStructure(buffer, inspection) : rawStructure;
+  const fallbackStreamText = inspection?.text?.trim() ? '' : extractPdfStreamText(buffer);
+  const text = inspection?.text?.trim() ? inspection.text : fallbackStreamText;
+  const effectiveTextSource = inspection?.text?.trim() ? inspection.textSource : (fallbackStreamText ? 'PDF_LITERAL_FALLBACK' : 'UNAVAILABLE');
   let ocr: { status: 'AVAILABLE'|'NOT_CONFIGURED'|'FAILED'; provider?: string; confidence?: number; errorCode?: string } = { status: 'NOT_CONFIGURED' };
   const ocrProvider = options.ocrProvider ?? (env.OCR_PROVIDER === 'tesseract' ? new TesseractCliOcrProvider() : undefined); let ocrText = '';
-  if (ocrProvider && inspection) {
+  if (ocrProvider && (inspection || !text.trim())) {
     try { const result = await timeout(ocrProvider.extractText(buffer), env.OCR_TIMEOUT_MS + 1000, 'OCR processing timed out'); ocrText = result.text.slice(0, 100_000); ocr = { status: 'AVAILABLE', provider: ocrProvider.name, ...(result.confidence === undefined ? {} : { confidence: Math.max(0, Math.min(100, result.confidence)) }) }; }
     catch { ocr = { status: 'FAILED', provider: ocrProvider.name, errorCode: 'OCR_PROCESSING_FAILED' }; }
-  } else if (env.OCR_PROVIDER === 'tesseract' && !inspection) ocr = { status: 'FAILED', provider: 'tesseract-local', errorCode: 'PDF_PARSE_UNAVAILABLE' };
+  }
   const credentialFields = mergedFields(text, ocrText, ocr.confidence);
   let duplicateCheck: 'CHECKED'|'UNAVAILABLE'|'NOT_CONFIGURED' = 'NOT_CONFIGURED'; let duplicateContent = false;
   if (options.duplicateContentIndex && options.certificateId && (text || ocrText)) {
@@ -208,5 +263,5 @@ export async function generateFraudAnalysisReport(buffer: Buffer, options: Fraud
     catch { ai = { status: 'FAILED', provider: aiProvider.name, errorCode: 'AI_ANALYSIS_FAILED' }; }
   }
   const risk = calculateFraudRisk(anomalies);
-  return { analysisStatus: inspection ? 'COMPLETE' : 'PARTIAL', analysisSources: { document: inspection ? 'PDF_PARSE_AND_HEURISTICS' : 'HEURISTIC_FALLBACK', textExtraction: text ? inspection?.textSource ?? 'UNAVAILABLE' : 'UNAVAILABLE', ocr, ai, duplicateCheck }, metadata, structure, extractedText: text.slice(0, 20_000), credentialFields, anomalies, ...risk, explanation: 'This explainable score summarizes indicators and optional AI suggestions; it is not a forgery determination.', ...(parserFailure ? { parserFailure } : {}) };
+  return { analysisStatus: inspection ? 'COMPLETE' : 'PARTIAL', analysisSources: { document: inspection ? 'PDF_PARSE_AND_HEURISTICS' : 'HEURISTIC_FALLBACK', textExtraction: text ? effectiveTextSource : 'UNAVAILABLE', ocr, ai, duplicateCheck }, metadata, structure, extractedText: text.slice(0, 20_000), credentialFields, anomalies, ...risk, explanation: 'This explainable score summarizes indicators and optional AI suggestions; it is not a forgery determination.', ...(parserFailure ? { parserFailure } : {}) };
 }

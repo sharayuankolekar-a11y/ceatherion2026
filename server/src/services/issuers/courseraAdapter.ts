@@ -100,13 +100,16 @@ function parseCourseraHtml(html: string, url: string): OfficialCredentialRecord 
 
   if (!holderName) {
     const completedBy =
-      visibleText.match(/Completed by\s+([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,4})/i)?.[1] ??
+      visibleText.match(/Completed by\s+(.+?)(?:\s+Certificate\s*ID|\s+Verify|\s+Coursera|\s*$)/i)?.[1] ??
       ogDescription?.match(/(?:earned by|completed by|awarded to)\s+([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,4})/i)?.[1];
     if (completedBy) holderName = completedBy.trim();
   }
 
   if (!courseName) {
-    const courseFromTitle = (ogTitle ?? titleText)?.replace(/\s*\|\s*Coursera.*$/i, '').trim();
+    const courseFromTitle = (ogTitle ?? titleText)
+      ?.replace(/\s*\|\s*Coursera.*$/i, '')
+      .replace(/^(?:Completion|Course)\s+Certificate\s+for\s+/i, '')
+      .trim();
     if (courseFromTitle && !/^coursera$/i.test(courseFromTitle) && !/verify/i.test(courseFromTitle)) {
       courseName = courseFromTitle;
     }

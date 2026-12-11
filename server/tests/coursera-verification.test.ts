@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { deflateSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import { app } from '../src/app.js';
 import { MemoryShareRepository } from '../src/repositories/shares.js';
@@ -366,5 +367,100 @@ describe('CERTISHIELD Coursera & Cybersecurity Verification Pipeline', () => {
       srv.close();
       process.env.NODE_ENV = origEnv;
     }
+  });
+
+  it('TEST 10: FlateDecode stream fallback recovers text when PDF.js parser fails and matches Coursera title', async () => {
+    const rawStreamText = 'BT /F1 12 Tf 72 720 Td (Suhas has successfully completed Introduction to Java) Tj ET';
+    const compressed = deflateSync(Buffer.from(rawStreamText, 'latin1'));
+    const flatePdf = Buffer.concat([
+      Buffer.from(`%PDF-1.4\n1 0 obj << /Filter /FlateDecode /Length ${compressed.length} >>\nstream\n`, 'latin1'),
+      compressed,
+      Buffer.from('\nendstream\nendobj\n2 0 obj << /URI (https://coursera.org/verify/EFP1Z97T24O0) >> endobj\n%%EOF', 'latin1'),
+    ]);
+
+    const failingParser: PdfParserAdapter = {
+      async inspect() {
+        throw new Error('Simulated PDF.js failure');
+      },
+    };
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        `<!doctype html><html><head><title>Completion Certificate for Introduction to Java | Coursera</title></head><body><p>Completed by Suhas</p><p>Certificate ID: EFP1Z97T24O0</p></body></html>`,
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+
+    const report = await runCompleteCertificateVerification('cert-10', flatePdf, {
+      parser: failingParser,
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+
+    expect(report.extractedDetails.textSource).toBe('PDF_LITERAL_FALLBACK');
+    expect(report.extractedDetails.holderName?.raw).toBe('Suhas');
+    expect(report.extractedDetails.courseName?.raw).toBe('Introduction to Java');
+    expect(report.finalStatus).toBe('VERIFIED');
+  });
+
+  it('TEST 11: OCR fallback extracts identity fields when PDF.js fails and no text streams exist', async () => {
+    const imageOnlyPdf = Buffer.from(
+      '%PDF-1.4\n1 0 obj << /URI (https://coursera.org/verify/EFP1Z97T24O0) >> endobj\n%%EOF',
+      'latin1'
+    );
+    const failingParser: PdfParserAdapter = {
+      async inspect() {
+        throw new Error('Simulated PDF.js failure');
+      },
+    };
+    const mockOcr = {
+      name: 'tesseract-mock',
+      async extractText() {
+        return {
+          text: 'Suhas has successfully completed Introduction to Java',
+          confidence: 92,
+        };
+      },
+    };
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        `<!doctype html><html><head><title>Completion Certificate for Introduction to Java | Coursera</title></head><body><p>Completed by Suhas</p><p>Certificate ID: EFP1Z97T24O0</p></body></html>`,
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+
+    const report = await runCompleteCertificateVerification('cert-11', imageOnlyPdf, {
+      parser: failingParser,
+      ocrProvider: mockOcr,
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+
+    expect(report.extractedDetails.textSource).toBe('OCR');
+    expect(report.extractedDetails.holderName?.raw).toBe('Suhas');
+    expect(report.extractedDetails.courseName?.raw).toBe('Introduction to Java');
+    expect(report.finalStatus).toBe('VERIFIED');
+  });
+
+  it('TEST 12: Matching certificate ID and SHA-256 without extracted holder/course stays INCONCLUSIVE', async () => {
+    const emptyPdf = Buffer.from(
+      '%PDF-1.4\n1 0 obj << /URI (https://coursera.org/verify/EFP1Z97T24O0) >> endobj\n%%EOF',
+      'latin1'
+    );
+    const failingParser: PdfParserAdapter = {
+      async inspect() {
+        throw new Error('Simulated PDF.js failure');
+      },
+    };
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        `<!doctype html><html><head><title>Completion Certificate for Introduction to Java | Coursera</title></head><body><p>Completed by Suhas</p><p>Certificate ID: EFP1Z97T24O0</p></body></html>`,
+        { status: 200, headers: { 'content-type': 'text/html' } }
+      );
+
+    const report = await runCompleteCertificateVerification('cert-12', emptyPdf, {
+      parser: failingParser,
+      trustedOriginalHash: createHash('sha256').update(emptyPdf).digest('hex'),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+
+    expect(report.extractedDetails.textSource).toBe('UNAVAILABLE');
+    expect(report.comparison.fields.find(f => f.field === 'certificateId')?.status).toBe('MATCH');
+    expect(report.finalStatus).toBe('INCONCLUSIVE');
   });
 });

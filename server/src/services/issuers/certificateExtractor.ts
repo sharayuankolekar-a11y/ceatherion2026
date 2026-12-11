@@ -5,6 +5,7 @@ const decodeQr = (jsQRModule as unknown as { default?: typeof jsQRModule.default
 import { env } from '../../config/env.js';
 import {
   extractCredentialFields,
+  extractPdfStreamText,
   PdfParseAdapter,
   TesseractCliOcrProvider,
   type OcrProvider,
@@ -56,8 +57,8 @@ export function extractUrlsFromTextAndPdf(buffer: Buffer, text: string): string[
 export async function decodeQrUrlsFromPdf(buffer: Buffer, maxPages = 2): Promise<string[]> {
   const urls = new Set<string>();
   const parser = new PDFParse({
-    data: buffer,
-    stopAtErrors: true,
+    data: new Uint8Array(buffer),
+    stopAtErrors: false,
     maxImageSize: 20_000_000,
     isEvalSupported: false,
     enableXfa: false,
@@ -166,6 +167,14 @@ export async function extractCertificateInformation(
     inspection?.textSource ?? 'UNAVAILABLE';
   let ocrText = options.ocrText ?? '';
   let ocrConfidence = options.ocrConfidence;
+
+  if (!text.trim()) {
+    const streamText = extractPdfStreamText(buffer);
+    if (streamText.trim()) {
+      text = streamText;
+      textSource = 'PDF_LITERAL_FALLBACK';
+    }
+  }
 
   if (!text.trim() && !ocrText) {
     const ocrProvider =
