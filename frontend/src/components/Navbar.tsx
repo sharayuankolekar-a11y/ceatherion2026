@@ -6,6 +6,7 @@ import {
   Home,
   Menu,
   Radio,
+  RotateCcw,
   ScanSearch,
   ShieldCheck,
   X,
@@ -41,27 +42,27 @@ export const Navbar: React.FC = () => {
   };
 
   return (
-    <header className="sticky top-0 z-40 border-b border-slate-800/90 bg-[#060A13]/90 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-gray-800 bg-[#090D16]">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
         {/* Brand */}
         <Link
           to="/"
           onClick={() => setMobileOpen(false)}
-          className="flex items-center gap-3 group shrink-0"
+          className="flex items-center gap-3 shrink-0"
         >
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-cyan-500/30 bg-gradient-to-br from-cyan-500/20 via-indigo-500/15 to-emerald-500/20 shadow-lg shadow-cyan-950/30 transition-transform group-hover:scale-105">
-            <ShieldCheck className="h-5 w-5 text-cyan-400" />
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-gray-700 bg-gray-900">
+            <ShieldCheck className="h-5 w-5 text-blue-400" />
           </div>
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
               <span className="text-base font-bold tracking-wider text-white sm:text-lg">
                 CERTISHIELD
               </span>
-              <span className="hidden rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 sm:inline-block">
+              <span className="hidden rounded border border-gray-700 bg-gray-900 px-1.5 py-0.5 font-mono text-[10px] text-gray-300 sm:inline-block">
                 HST-15
               </span>
             </div>
-            <span className="text-[11px] text-slate-400 hidden sm:block">
+            <span className="hidden text-[11px] text-gray-400 sm:block">
               Zero-Trust Credential Verification
             </span>
           </div>
@@ -78,10 +79,10 @@ export const Navbar: React.FC = () => {
               to={to}
               end={end}
               className={({ isActive }) =>
-                `inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-all ${
+                `inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
                   isActive
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/35 shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+                    ? 'bg-gray-800 text-white border border-gray-700'
+                    : 'text-gray-300 hover:bg-gray-900 hover:text-white border border-transparent'
                 }`
               }
             >
@@ -98,28 +99,41 @@ export const Navbar: React.FC = () => {
             onClick={handleRecheckBackend}
             title={
               liveBackend
-                ? 'Connected to Express backend API. Click to re-check.'
-                : 'Backend unreachable — click to re-check.'
+                ? 'Connected to Express backend. Click to re-check.'
+                : 'Running Local Crypto Engine in browser. Click to re-check backend.'
             }
-            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
               liveBackend
-                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20'
-                : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20'
+                ? 'border-emerald-800 bg-emerald-950 text-emerald-300 hover:bg-emerald-900'
+                : 'border-gray-700 bg-gray-900 text-gray-200 hover:border-gray-600'
             }`}
           >
             <span
               className={`h-2 w-2 rounded-full ${
                 checkingBackend
-                  ? 'bg-cyan-400 animate-ping'
+                  ? 'bg-blue-400 animate-ping'
                   : liveBackend
                     ? 'bg-emerald-400'
-                    : 'bg-cyan-400'
+                    : 'bg-blue-400'
               }`}
             />
-            <Radio className="h-3.5 w-3.5 hidden sm:inline" />
+            <Radio className="hidden h-3.5 w-3.5 sm:inline" />
             <span>
               {liveBackend ? 'Live Server Connected' : 'Local Crypto Engine'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              localStorage.clear();
+              window.location.reload();
+            }}
+            title="Reset demo state and clear uploaded test certificates"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-800 bg-gray-900 px-2.5 py-1.5 text-[11px] font-medium text-gray-300 transition-colors hover:border-gray-700 hover:bg-gray-800 hover:text-white cursor-pointer"
+          >
+            <RotateCcw className="h-3 w-3 shrink-0" />
+            <span className="hidden sm:inline">Reset Demo</span>
           </button>
 
           {/* Mobile/Tablet Hamburger */}
@@ -128,7 +142,7 @@ export const Navbar: React.FC = () => {
             onClick={() => setMobileOpen((prev) => !prev)}
             aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
             aria-expanded={mobileOpen}
-            className="inline-flex items-center justify-center rounded-lg border border-slate-800 bg-slate-900/80 p-2 text-slate-300 hover:bg-slate-800 hover:text-white lg:hidden cursor-pointer"
+            className="inline-flex items-center justify-center rounded-lg border border-gray-800 bg-gray-900 p-2 text-gray-300 hover:bg-gray-800 hover:text-white lg:hidden cursor-pointer"
           >
             {mobileOpen ? (
               <X className="h-5 w-5" />
@@ -141,7 +155,7 @@ export const Navbar: React.FC = () => {
 
       {/* Mobile Drawer */}
       {mobileOpen && (
-        <div className="border-t border-slate-800 bg-[#080D19] px-4 py-3 lg:hidden">
+        <div className="border-t border-gray-800 bg-[#090D16] px-4 py-3 lg:hidden">
           <nav
             aria-label="Mobile Navigation"
             className="flex flex-col gap-1.5"
@@ -155,8 +169,8 @@ export const Navbar: React.FC = () => {
                 className={({ isActive }) =>
                   `flex items-center gap-3 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors ${
                     isActive
-                      ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+                      ? 'bg-gray-800 text-white border border-gray-700'
+                      : 'text-gray-300 hover:bg-gray-900 hover:text-white border border-transparent'
                   }`
                 }
               >

@@ -3,115 +3,53 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Building2,
-  Cpu,
-  FileCheck2,
-  Fingerprint,
   GraduationCap,
-  Layers,
   Lock,
-  QrCode,
   ScanSearch,
-  ShieldAlert,
   ShieldCheck,
-  UploadCloud,
 } from 'lucide-react';
-import { StatusBadge } from '../components/StatusBadge';
-
-const PIPELINE_STAGES = [
-  {
-    step: '01',
-    title: 'Upload',
-    desc: 'Student uploads PDF/image or issuer submits signed credential.',
-    Icon: UploadCloud,
-    accent: 'text-cyan-400 border-cyan-500/30 bg-cyan-500/10',
-  },
-  {
-    step: '02',
-    title: 'Cybersecurity Scanner',
-    desc: 'Inspects PDF Producer, Creator, fonts, and timestamp deltas.',
-    Icon: Cpu,
-    accent: 'text-orange-400 border-orange-500/30 bg-orange-500/10',
-  },
-  {
-    step: '03',
-    title: 'SHA-256 & Signature',
-    desc: 'Computes byte digest and validates Ed25519 / RSA issuer keys.',
-    Icon: Fingerprint,
-    accent: 'text-indigo-400 border-indigo-500/30 bg-indigo-500/10',
-  },
-  {
-    step: '04',
-    title: 'Blockchain Ledger',
-    desc: 'Anchors immutable hash chain & revocation status on ledger.',
-    Icon: Layers,
-    accent: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10',
-  },
-  {
-    step: '05',
-    title: 'Security Report',
-    desc: 'Generates 11-point forensic report with AI risk score indicator.',
-    Icon: FileCheck2,
-    accent: 'text-sky-400 border-sky-500/30 bg-sky-500/10',
-  },
-  {
-    step: '06',
-    title: 'Recruiter Review',
-    desc: 'Verifies QR tokens & byte hashes with zero PII over-exposure.',
-    Icon: QrCode,
-    accent: 'text-violet-400 border-violet-500/30 bg-violet-500/10',
-  },
-];
 
 const PORTAL_CARDS = [
   {
+    route: '/issuer',
+    title: 'University / Issuer Portal',
+    subtitle: 'Official Signing & Revocation',
+    description:
+      'Issue cryptographically signed academic credentials with Ed25519 keys, anchor SHA-256 fingerprints, and revoke compromised records.',
+    cta: 'Open Issuer Portal',
+    Icon: Building2,
+    highlights: [
+      'Official certificate signing',
+      'SHA-256 ledger anchoring',
+      'Instant credential revocation',
+    ],
+  },
+  {
     route: '/student',
     title: 'Student Portal',
-    subtitle: 'Wallet, Security Scan & Selective Disclosure',
+    subtitle: 'Digital Wallet & Dynamic QR',
     description:
-      'Upload degrees, marksheets, Coursera, and Google Cloud credentials. Inspect PDF metadata anomalies and generate privacy-controlled QR share tokens.',
+      'Store university-issued degrees, upload external certificates or paper scans, and generate privacy-preserving rotating QR tokens.',
     cta: 'Open Student Portal',
     Icon: GraduationCap,
-    borderClass:
-      'border-cyan-500/30 hover:border-cyan-400/70 hover:shadow-cyan-950/40',
-    iconBgClass: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
     highlights: [
-      'Real-time SHA-256 fingerprinting',
-      'Unsigned vs. Issuer-Signed separation',
-      'Selective disclosure QR generator',
+      'External certificate uploads',
+      'Selective PII masking toggles',
+      'High-frequency rotating TOTP QR',
     ],
   },
   {
     route: '/recruiter',
     title: 'Recruiter Portal',
-    subtitle: 'Forensic Verification & Byte-Level Audit',
+    subtitle: 'Token & Byte-Level Verification',
     description:
-      'Verify candidate QR tokens or re-upload a received PDF to detect even 1-byte tampering across an 11-point cryptographic and AI risk report.',
+      'Verify candidate QR tokens or re-upload received PDFs to detect single-byte tampering, signature validity, and revocation status.',
     cta: 'Open Recruiter Portal',
     Icon: ScanSearch,
-    borderClass:
-      'border-emerald-500/30 hover:border-emerald-400/70 hover:shadow-emerald-950/40',
-    iconBgClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
     highlights: [
-      'Token / Hash / QR verification',
+      'Instant QR / token verification',
       '1-byte PDF tampering detection',
-      '11-point Security Audit Report',
-    ],
-  },
-  {
-    route: '/issuer',
-    title: 'University / Issuer Portal',
-    subtitle: 'Institutional Trust & Key Management',
-    description:
-      'Register accredited institutions, sign official academic records with Ed25519/RSA keys, anchor hashes to the ledger, and manage credential revocations.',
-    cta: 'Open Issuer Portal',
-    Icon: Building2,
-    borderClass:
-      'border-indigo-500/30 hover:border-indigo-400/70 hover:shadow-indigo-950/40',
-    iconBgClass: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
-    highlights: [
-      'Institution trust registration',
-      'Ed25519 / RSA batch signing',
-      'On-chain credential revocation',
+      'Zero-PII selective disclosure',
     ],
   },
 ];
@@ -120,195 +58,83 @@ export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-[calc(100vh-65px)] bg-[#060A13] text-slate-100">
-      {/* Hero Section */}
-      <section className="relative overflow-hidden border-b border-slate-800/80">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,_rgba(6,182,212,0.12),_transparent_55%),radial-gradient(ellipse_at_bottom_right,_rgba(99,102,241,0.1),_transparent_50%)]" />
-
-        <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8 lg:py-20">
-          <div className="mx-auto max-w-4xl text-center">
-            <div className="mb-5 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-4 py-1.5 text-xs font-medium text-cyan-300">
-              <Lock className="h-3.5 w-3.5" />
-              <span>
-                HST-15 • Privacy-Preserving Digital Identity &amp; Blockchain Verification
-              </span>
-            </div>
-
-            <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl">
-              Zero-Trust Academic &amp; Credential Verification with{' '}
-              <span className="bg-gradient-to-r from-cyan-400 via-sky-300 to-emerald-400 bg-clip-text text-transparent">
-                CERTISHIELD
-              </span>
-            </h1>
-
-            <p className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base lg:text-lg">
-              Cryptographic SHA-256 integrity proofs, Ed25519/RSA issuer signatures,
-              PDF forensic anomaly scanning, and privacy-preserving selective disclosure
-              QR tokens — built so recruiters never confuse an unsigned student PDF with
-              an issuer-authenticated degree.
-            </p>
-
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('/student')}
-                className="inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-5 py-3 text-sm font-semibold text-slate-950 shadow-lg shadow-cyan-500/20 transition hover:bg-cyan-400 cursor-pointer"
-              >
-                <GraduationCap className="h-4 w-4" />
-                <span>Launch Student Wallet</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/recruiter')}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/90 px-5 py-3 text-sm font-semibold text-slate-100 transition hover:border-emerald-500/50 hover:bg-slate-800 cursor-pointer"
-              >
-                <ScanSearch className="h-4 w-4 text-emerald-400" />
-                <span>Verify a Credential</span>
-              </button>
-            </div>
+    <div className="min-h-[calc(100vh-65px)] bg-[#090D16] text-gray-100">
+      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 sm:py-20 lg:px-8">
+        {/* Hero Title & Subtitle */}
+        <div className="mx-auto max-w-3xl text-center">
+          <div className="mb-5 inline-flex items-center gap-2 rounded-lg border border-gray-800 bg-gray-900 px-3.5 py-1.5 text-xs font-medium text-gray-300">
+            <Lock className="h-3.5 w-3.5 text-blue-400" />
+            <span>
+              HST-15 • Privacy-Preserving Academic Credential Verification
+            </span>
           </div>
 
-          {/* 3 Prominent Interactive Portal Cards */}
-          <div className="mt-14 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
-            {PORTAL_CARDS.map((card) => {
-              const { Icon } = card;
-              return (
-                <div
-                  key={card.route}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => navigate(card.route)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      navigate(card.route);
-                    }
-                  }}
-                  className={`group flex flex-col justify-between rounded-2xl border bg-[#0F172A]/90 p-6 shadow-xl backdrop-blur transition-all duration-200 hover:-translate-y-1 hover:border-cyan-500/40 cursor-pointer focus:outline-none focus:ring-2 focus:ring-cyan-400 ${card.borderClass}`}
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-4">
-                      <div
-                        className={`flex h-12 w-12 items-center justify-center rounded-xl border ${card.iconBgClass}`}
-                      >
-                        <Icon className="h-6 w-6" />
-                      </div>
-                      <span className="rounded-md border border-slate-800 bg-slate-950/70 px-2.5 py-1 font-mono text-[11px] text-slate-400">
-                        {card.route}
-                      </span>
-                    </div>
+          <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl">
+            Zero-Trust Credential Verification with CERTISHIELD
+          </h1>
 
-                    <h2 className="mt-5 text-xl font-bold text-white">
-                      {card.title}
-                    </h2>
-                    <p className="mt-1 text-xs font-medium uppercase tracking-wider text-slate-400">
-                      {card.subtitle}
-                    </p>
-                    <p className="mt-3 text-sm leading-relaxed text-slate-300">
-                      {card.description}
-                    </p>
-
-                    <ul className="mt-5 space-y-2 border-t border-slate-800/80 pt-4 text-xs text-slate-300">
-                      {card.highlights.map((item) => (
-                        <li key={item} className="flex items-center gap-2">
-                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-
-                  <div className="mt-6 flex items-center justify-between border-t border-slate-800/80 pt-4 text-sm font-semibold text-cyan-300 group-hover:text-cyan-200">
-                    <span>{card.cta}</span>
-                    <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* 6-Stage Verification Pipeline */}
-      <section className="mx-auto max-w-7xl px-4 py-14 sm:px-6 lg:px-8">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <p className="font-mono text-xs uppercase tracking-widest text-cyan-400">
-              End-to-End Architecture
-            </p>
-            <h2 className="mt-1 text-2xl font-bold text-white sm:text-3xl">
-              6-Stage Verification Pipeline
-            </h2>
-          </div>
-          <p className="max-w-md text-xs text-slate-400 sm:text-sm">
-            Every credential passes through forensic scanning, cryptographic hashing,
-            and immutable ledger validation before recruiter inspection.
+          <p className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-gray-300 sm:text-base lg:text-lg">
+            Cryptographic SHA-256 byte integrity, Ed25519 issuer signatures, and
+            privacy-preserving rotating QR verification across universities,
+            students, and recruiters.
           </p>
         </div>
 
-        <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-          {PIPELINE_STAGES.map((stage) => {
-            const { Icon } = stage;
+        {/* 3 Portal Cards */}
+        <div className="mt-14 grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+          {PORTAL_CARDS.map((card) => {
+            const { Icon } = card;
             return (
               <div
-                key={stage.step}
-                className="relative flex flex-col rounded-xl border border-slate-800 bg-[#0F172A]/80 p-4 transition-all hover:border-cyan-500/40"
+                key={card.route}
+                role="button"
+                tabIndex={0}
+                onClick={() => navigate(card.route)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    navigate(card.route);
+                  }
+                }}
+                className="group flex flex-col justify-between rounded-xl border border-gray-800 bg-gray-900 p-6 transition-colors hover:border-gray-700 cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
-                <div className="flex items-center justify-between">
-                  <div
-                    className={`flex h-9 w-9 items-center justify-center rounded-lg border ${stage.accent}`}
-                  >
-                    <Icon className="h-4 w-4" />
+                <div>
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg border border-gray-700 bg-gray-950 text-blue-400">
+                      <Icon className="h-5 w-5" />
+                    </div>
+                    <span className="rounded-md border border-gray-800 bg-gray-950 px-2.5 py-1 font-mono text-[11px] text-gray-300">
+                      {card.route}
+                    </span>
                   </div>
-                  <span className="font-mono text-xs font-bold text-slate-300">
-                    STAGE {stage.step}
-                  </span>
+
+                  <h2 className="mt-5 text-xl font-bold text-white">
+                    {card.title}
+                  </h2>
+                  <p className="mt-1 text-xs font-medium uppercase tracking-wider text-gray-400">
+                    {card.subtitle}
+                  </p>
+                  <p className="mt-3 text-sm leading-relaxed text-gray-300">
+                    {card.description}
+                  </p>
+
+                  <ul className="mt-5 space-y-2 border-t border-gray-800 pt-4 text-xs text-gray-300">
+                    {card.highlights.map((item) => (
+                      <li key={item} className="flex items-center gap-2">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
-                <h3 className="mt-4 text-sm font-semibold text-white">
-                  {stage.title}
-                </h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
-                  {stage.desc}
-                </p>
+
+                <div className="mt-6 flex items-center justify-between border-t border-gray-800 pt-4 text-sm font-semibold text-blue-400 group-hover:text-blue-300">
+                  <span>{card.cta}</span>
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                </div>
               </div>
             );
           })}
-        </div>
-
-        {/* Security Status Taxonomy Strip */}
-        <div className="mt-12 rounded-2xl border border-slate-800 bg-[#0F172A]/70 p-6 transition-all hover:border-cyan-500/40">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-center gap-2.5">
-              <ShieldAlert className="h-5 w-5 text-amber-400 shrink-0" />
-              <h3 className="text-base font-semibold text-white">
-                Strict Cryptographic vs. Integrity Status Separation
-              </h3>
-            </div>
-            <span className="font-mono text-xs text-slate-400">
-              Never confuse file integrity with issuer trust
-            </span>
-          </div>
-          <p className="mt-2 text-xs text-slate-400 sm:text-sm">
-            An unsigned student PDF can pass byte-level SHA-256 integrity checks while
-            remaining an{' '}
-            <span className="font-semibold text-slate-200">
-              Unsigned Student Submission
-            </span>
-            . Only credentials signed by a registered institution receive{' '}
-            <span className="font-semibold text-cyan-300">Issuer Verified</span> and{' '}
-            <span className="font-semibold text-indigo-300">Signature Verified</span>.
-          </p>
-
-          <div className="mt-5 flex flex-wrap gap-2.5">
-            <StatusBadge status="INTEGRITY_VERIFIED" size="md" showDot />
-            <StatusBadge status="ISSUER_VERIFIED" size="md" showDot />
-            <StatusBadge status="SIGNATURE_VERIFIED" size="md" showDot />
-            <StatusBadge status="UNSIGNED_STUDENT_SUBMISSION" size="md" showDot />
-            <StatusBadge status="SUSPICIOUS_DOCUMENT" size="md" showDot />
-            <StatusBadge status="VERIFICATION_PENDING" size="md" showDot />
-            <StatusBadge status="REVOKED_CREDENTIAL" size="md" showDot />
-          </div>
         </div>
       </section>
     </div>
