@@ -47,4 +47,4 @@ export class SupabaseOrganizationRepository implements OrganizationRepository {
   }
 }
 
-export const organizationRepository: OrganizationRepository = supabase ? new SupabaseOrganizationRepository() : new MemoryOrganizationRepository();
+export const organizationRepository: OrganizationRepository = (supabase || env.NODE_ENV === 'production') ? new SupabaseOrganizationRepository() : new MemoryOrganizationRepository();

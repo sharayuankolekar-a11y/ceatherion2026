@@ -1,4 +1,4 @@
-export type Role = 'STUDENT' | 'ISSUER' | 'RECRUITER' | 'SUPER_ADMIN';
+export type Role = 'STUDENT' | 'ISSUER' | 'RECRUITER' | 'SUPER_ADMIN' | 'ADMIN';
 export interface AuthUser { id: string; role: Role; email?: string }
 export interface Certificate { id: string; ownerId: string; issuerId?: string; createdBy?: string; storageKey: string; sha256: string; signature?: string; status: 'ACTIVE' | 'REVOKED'; createdAt: string; metadata?: Record<string, unknown> }
 export type LedgerEventType = 'CERTIFICATE_REGISTERED'|'CERTIFICATE_VERIFIED'|'SIGNATURE_VERIFIED'|'CERTIFICATE_REVOKED'|'CERTIFICATE_REISSUED'|'GENESIS';

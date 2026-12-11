@@ -58,4 +58,4 @@ export class SupabaseShareRepository implements ShareRepository {
   }
 }
 
-export const shareRepository: ShareRepository = supabase ? new SupabaseShareRepository() : new MemoryShareRepository();
+export const shareRepository: ShareRepository = (supabase || env.NODE_ENV === 'production') ? new SupabaseShareRepository() : new MemoryShareRepository();

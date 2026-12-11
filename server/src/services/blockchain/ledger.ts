@@ -267,7 +267,7 @@ export class SupabaseLedgerRepository implements LedgerRepository {
   async verify() { return verifyLedgerIntegrity(await this.getChain()); }
 }
 
-export const ledgerRepository: LedgerRepository = env.LEDGER_MODE === 'supabase'
+export const ledgerRepository: LedgerRepository = (env.LEDGER_MODE === 'supabase' || env.NODE_ENV === 'production')
   ? new SupabaseLedgerRepository()
   : new LocalLedgerRepository(env.LOCAL_LEDGER_FILE);
 

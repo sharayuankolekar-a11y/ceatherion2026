@@ -1,6 +1,6 @@
 import { app } from './app.js';
 import { env } from './config/env.js';
-const server = app.listen(env.PORT, () => console.log(JSON.stringify({ level: 'info', event: 'server_started', port: env.PORT, environment: env.NODE_ENV })));
+const server = app.listen(env.PORT, '0.0.0.0', () => console.log(JSON.stringify({ level: 'info', event: 'server_started', port: env.PORT, host: '0.0.0.0', environment: env.NODE_ENV })));
 let stopping = false;
 function shutdown(signal: string) {
   if (stopping) return;
