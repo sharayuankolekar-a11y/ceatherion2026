@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: certishield
+    runtime: node
+    buildCommand: npm ci --include=dev --prefix frontend && npm ci --include=dev --prefix server && npm run build --prefix frontend && npm run build --prefix server
+    startCommand: npm start --prefix server
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 24.0.0
+      - key: NODE_ENV
+        value: production
+      - key: LEDGER_MODE
+        value: supabase
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: certificates-private
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ISSUER_ORG_SCHEMA_CONFIRMED
+        sync: false
