@@ -51,10 +51,50 @@ export interface CertificateRecord {
   pdfMetadata: PdfMetadata;
   // Optional fields for enhanced verification & selective disclosure UX
   studentName?: string;
+  studentUsn?: string;
+  cgpaOrGrade?: string;
   credentialCode?: string;
   signatureFingerprint?: string;
   thresholdSummary?: string;
   shareToken?: string;
+  revocationReason?: string;
+  revokedAt?: string;
+}
+
+export type IssuerApprovalStatus =
+  | 'APPROVED_TRUSTED_ISSUER'
+  | 'PENDING_SUPER_ADMIN_APPROVAL';
+
+export type KeyAlgorithm = 'Ed25519' | 'RSA-2048';
+
+export interface IssuerOrganizationProfile {
+  organizationId: string;
+  name: string;
+  domain: string;
+  registrationNumber: string;
+  approvalStatus: IssuerApprovalStatus;
+  keyAlgorithm: KeyAlgorithm;
+  publicKeyPem: string;
+  keyFingerprint: string;
+  keyRegisteredAt: string;
+}
+
+export interface IssueOfficialCertificatePayload {
+  studentName: string;
+  studentUsn: string;
+  title: string;
+  documentType: DocumentType;
+  cgpaOrGrade: string;
+  file: File;
+}
+
+export interface IssuerAuditEvent {
+  id: string;
+  actor: string;
+  action: string;
+  targetCertificate: string;
+  timestamp: string;
+  outcome: 'SUCCESS' | 'WARNING' | 'ALERT' | 'INFO';
 }
 
 export interface AuditTrailEntry {

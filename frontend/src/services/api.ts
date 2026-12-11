@@ -2,6 +2,11 @@ import type {
   AuditTrailEntry,
   CertificateRecord,
   DocumentType,
+  IssueOfficialCertificatePayload,
+  IssuerApprovalStatus,
+  IssuerAuditEvent,
+  IssuerOrganizationProfile,
+  KeyAlgorithm,
   SecurityStatus,
   SecurityVerificationReport,
   SharePermissionConfig,
@@ -34,6 +39,8 @@ const API_BASE_URL =
 
 const SANDBOX_STORAGE_KEY = 'certishield_sandbox_certificates_v1';
 const SANDBOX_SHARES_KEY = 'certishield_sandbox_shares_v1';
+const SANDBOX_ISSUER_KEY = 'certishield_sandbox_issuer_v1';
+const SANDBOX_ISSUER_AUDIT_KEY = 'certishield_sandbox_issuer_audit_v1';
 
 let liveBackendDetected = false;
 const backendModeListeners = new Set<(isLive: boolean) => void>();
@@ -555,7 +562,8 @@ function buildReportFromCertificate(
       badge: isRevoked ? 'REVOKED_CREDENTIAL' : undefined,
       checkedAt: new Date().toISOString(),
       reason: isRevoked
-        ? 'Formally revoked on the credential ledger by the issuing authority.'
+        ? cert.revocationReason ||
+          'Formally revoked on the credential ledger by the issuing authority.'
         : undefined,
     },
     auditTrail,
@@ -894,5 +902,411 @@ export async function verifyFile(
     };
 
     return buildReportFromCertificate(unregisteredCert, recalculatedHash);
+  }
+}
+
+const DEFAULT_ISSUER_PROFILE: IssuerOrganizationProfile = {
+  organizationId: 'ORG-CEC-2026-01',
+  name: 'Canara Engineering College',
+  domain: 'canaraengineering.in',
+  registrationNumber: 'VTU-AFF-4CB-2001',
+  approvalStatus: 'APPROVED_TRUSTED_ISSUER',
+  keyAlgorithm: 'Ed25519',
+  publicKeyPem: `-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEA9xK4mN7pQrT8vW2zX1cB6nM0kL5jH3gF2dS8aP4wQ1Y=
+-----END PUBLIC KEY-----`,
+  keyFingerprint: 'ed25519:cec9a4f812b0e73c44d19a6f082b71e5',
+  keyRegisteredAt: '2026-06-01T09:00:00.000Z',
+};
+
+const INITIAL_ISSUER_AUDIT_FEED: IssuerAuditEvent[] = [
+  {
+    id: 'audit-init-1',
+    actor: 'University Admin (Canara Engineering College)',
+    action: 'Registered Ed25519 Institutional Verification Public Key',
+    targetCertificate: 'ORG-CEC-2026-01',
+    timestamp: '2026-06-01T09:00:00.000Z',
+    outcome: 'SUCCESS',
+  },
+  {
+    id: 'audit-init-2',
+    actor: 'National Institute of Technology (NIT) Pune',
+    action: 'Issued & Signed B.Tech CSE Degree',
+    targetCertificate: 'cert-degree-001 (CS-VALID-DEGREE-2026)',
+    timestamp: '2026-08-18T10:15:00.000Z',
+    outcome: 'SUCCESS',
+  },
+  {
+    id: 'audit-init-3',
+    actor: 'Apex Cyber Academy',
+    action: 'Revoked Credential (#REV-2026-091)',
+    targetCertificate: 'cert-revoked-004 (CS-REVOKED-CRED-2026)',
+    timestamp: '2026-09-14T11:30:00.000Z',
+    outcome: 'ALERT',
+  },
+];
+
+function loadIssuerProfile(): IssuerOrganizationProfile {
+  try {
+    const raw = localStorage.getItem(SANDBOX_ISSUER_KEY);
+    if (raw) {
+      return JSON.parse(raw) as IssuerOrganizationProfile;
+    }
+    localStorage.setItem(
+      SANDBOX_ISSUER_KEY,
+      JSON.stringify(DEFAULT_ISSUER_PROFILE)
+    );
+  } catch {
+    // Ignore storage read errors
+  }
+  return { ...DEFAULT_ISSUER_PROFILE };
+}
+
+function saveIssuerProfile(profile: IssuerOrganizationProfile): void {
+  try {
+    localStorage.setItem(SANDBOX_ISSUER_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function loadIssuerAuditFeed(): IssuerAuditEvent[] {
+  try {
+    const raw = localStorage.getItem(SANDBOX_ISSUER_AUDIT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as IssuerAuditEvent[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+    localStorage.setItem(
+      SANDBOX_ISSUER_AUDIT_KEY,
+      JSON.stringify(INITIAL_ISSUER_AUDIT_FEED)
+    );
+  } catch {
+    // Ignore storage read errors
+  }
+  return [...INITIAL_ISSUER_AUDIT_FEED];
+}
+
+function appendIssuerAuditEvent(
+  event: Omit<IssuerAuditEvent, 'id' | 'timestamp'>
+): IssuerAuditEvent[] {
+  const existing = loadIssuerAuditFeed();
+  const entry: IssuerAuditEvent = {
+    ...event,
+    id: `audit-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: new Date().toISOString(),
+  };
+  const next = [entry, ...existing];
+  try {
+    localStorage.setItem(SANDBOX_ISSUER_AUDIT_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage write errors
+  }
+  return next;
+}
+
+export async function getIssuerProfile(): Promise<IssuerOrganizationProfile> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/issuer/organization`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as IssuerOrganizationProfile;
+    setBackendMode(true);
+    return data;
+  } catch {
+    setBackendMode(false);
+    return loadIssuerProfile();
+  }
+}
+
+export async function registerIssuerOrganization(input: {
+  name: string;
+  domain: string;
+  registrationNumber: string;
+  approvalStatus?: IssuerApprovalStatus;
+}): Promise<IssuerOrganizationProfile> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/issuer/organization`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as IssuerOrganizationProfile;
+    setBackendMode(true);
+    return data;
+  } catch {
+    setBackendMode(false);
+    const current = loadIssuerProfile();
+    const updated: IssuerOrganizationProfile = {
+      ...current,
+      organizationId: `ORG-${input.name
+        .replace(/[^A-Za-z]/g, '')
+        .slice(0, 4)
+        .toUpperCase()}-2026-${Math.floor(10 + Math.random() * 89)}`,
+      name: input.name.trim(),
+      domain: input.domain.trim(),
+      registrationNumber: input.registrationNumber.trim(),
+      approvalStatus: input.approvalStatus || 'PENDING_SUPER_ADMIN_APPROVAL',
+    };
+    saveIssuerProfile(updated);
+    appendIssuerAuditEvent({
+      actor: `Organization Registrar (${updated.name})`,
+      action: `Registered Institution (${updated.approvalStatus})`,
+      targetCertificate: updated.organizationId,
+      outcome:
+        updated.approvalStatus === 'APPROVED_TRUSTED_ISSUER'
+          ? 'SUCCESS'
+          : 'INFO',
+    });
+    return updated;
+  }
+}
+
+export async function setIssuerApprovalStatus(
+  status: IssuerApprovalStatus
+): Promise<IssuerOrganizationProfile> {
+  const current = loadIssuerProfile();
+  const updated: IssuerOrganizationProfile = {
+    ...current,
+    approvalStatus: status,
+  };
+  saveIssuerProfile(updated);
+  appendIssuerAuditEvent({
+    actor: 'CERTISHIELD Super Admin Governance',
+    action: `Updated Organization Status to ${status}`,
+    targetCertificate: updated.organizationId,
+    outcome: status === 'APPROVED_TRUSTED_ISSUER' ? 'SUCCESS' : 'WARNING',
+  });
+  return updated;
+}
+
+export async function rotateIssuerPublicKey(
+  algorithm: KeyAlgorithm
+): Promise<IssuerOrganizationProfile> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/issuer/keys`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ algorithm }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as IssuerOrganizationProfile;
+    setBackendMode(true);
+    return data;
+  } catch {
+    setBackendMode(false);
+    const current = loadIssuerProfile();
+    const seed = await computeTextSha256(
+      `${current.organizationId}-${algorithm}-${Date.now()}`
+    );
+    const b64Preview = btoa(seed.slice(0, 42)).replace(/=+$/, '');
+    const publicKeyPem =
+      algorithm === 'Ed25519'
+        ? `-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA${b64Preview.slice(0, 44)}=\n-----END PUBLIC KEY-----`
+        : `-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA${b64Preview}\n${b64Preview.split('').reverse().join('')}IDAQAB\n-----END PUBLIC KEY-----`;
+
+    const updated: IssuerOrganizationProfile = {
+      ...current,
+      keyAlgorithm: algorithm,
+      publicKeyPem,
+      keyFingerprint: `${algorithm.toLowerCase()}:${seed.slice(0, 32)}`,
+      keyRegisteredAt: new Date().toISOString(),
+    };
+    saveIssuerProfile(updated);
+    appendIssuerAuditEvent({
+      actor: `University Admin (${updated.name})`,
+      action: `Generated & Registered ${algorithm} Public Verification Key`,
+      targetCertificate: updated.keyFingerprint.slice(0, 26),
+      outcome: 'SUCCESS',
+    });
+    return updated;
+  }
+}
+
+export async function getIssuerIssuedCertificates(): Promise<
+  CertificateRecord[]
+> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/issuer/certificates`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as CertificateRecord[];
+    setBackendMode(true);
+    return data;
+  } catch {
+    setBackendMode(false);
+    const records = loadSandboxCertificates();
+    return records.filter(
+      (r) => r.isTrustedIssuer || r.signatureStatus === 'VALID'
+    );
+  }
+}
+
+export async function getIssuerAuditFeed(): Promise<IssuerAuditEvent[]> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/issuer/audit`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as IssuerAuditEvent[];
+    setBackendMode(true);
+    return data;
+  } catch {
+    setBackendMode(false);
+    return loadIssuerAuditFeed();
+  }
+}
+
+export async function issueOfficialCertificate(
+  payload: IssueOfficialCertificatePayload
+): Promise<CertificateRecord> {
+  const formData = new FormData();
+  formData.append('studentName', payload.studentName);
+  formData.append('studentUsn', payload.studentUsn);
+  formData.append('title', payload.title);
+  formData.append('documentType', payload.documentType);
+  formData.append('cgpaOrGrade', payload.cgpaOrGrade);
+  formData.append('file', payload.file);
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/issuer/certificates/issue`, {
+      method: 'POST',
+      body: formData,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as CertificateRecord;
+    setBackendMode(true);
+    return data;
+  } catch {
+    setBackendMode(false);
+    const issuer = loadIssuerProfile();
+    const records = loadSandboxCertificates();
+    const sha256Hash = await computeFileSha256(payload.file);
+    const latestBlock = records.reduce(
+      (max, item) => (item.blockIndex > max ? item.blockIndex : max),
+      1500
+    );
+    const previousBlockHash =
+      records[0]?.blockchainTxHash ||
+      '0x9b4f21c8a7d6e50134f8c9a2e1d0b7c6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0';
+    const txSeed = await computeTextSha256(
+      `${sha256Hash}-${payload.studentUsn}-${Date.now()}`
+    );
+    const sigSeed = await computeTextSha256(
+      `${issuer.keyFingerprint}-${sha256Hash}`
+    );
+    const nowIso = new Date().toISOString();
+    const newId = `cert-issued-${Date.now().toString(36)}`;
+    const shareToken = `CS-ISS-${payload.studentUsn
+      .replace(/[^A-Za-z0-9]/g, '')
+      .slice(-4)
+      .toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+
+    const sigAlgoLabel =
+      issuer.keyAlgorithm === 'RSA-2048' ? 'RSA-PSS-2048' : 'Ed25519-SHA256';
+    const isApproved = issuer.approvalStatus === 'APPROVED_TRUSTED_ISSUER';
+
+    const issuedRecord: CertificateRecord = {
+      id: newId,
+      title: payload.title.trim(),
+      documentType: payload.documentType,
+      issuerName: issuer.name,
+      isTrustedIssuer: isApproved,
+      uploadedAt: nowIso,
+      fileName: payload.file.name,
+      sha256Hash,
+      signatureStatus: 'VALID',
+      signatureAlgorithm: sigAlgoLabel,
+      blockchainTxHash: `0x${txSeed}`,
+      blockIndex: latestBlock + 1,
+      previousBlockHash,
+      ledgerMode: 'ETHEREUM_TESTNET',
+      revocationStatus: 'ACTIVE',
+      fraudRiskScore: 2,
+      anomalies: [],
+      pdfMetadata: {
+        producer: `${issuer.name} Official Credential Signer`,
+        creator: `Registrar (${issuer.organizationId})`,
+        createdDate: nowIso,
+        modifiedDate: nowIso,
+        fontCount: 4,
+      },
+      studentName: payload.studentName.trim(),
+      studentUsn: payload.studentUsn.trim().toUpperCase(),
+      cgpaOrGrade: payload.cgpaOrGrade.trim(),
+      credentialCode: `${issuer.organizationId}-${payload.studentUsn
+        .trim()
+        .toUpperCase()}`,
+      signatureFingerprint: `${issuer.keyAlgorithm.toLowerCase()}:${sigSeed.slice(0, 14)}...${sigSeed.slice(-6)}`,
+      thresholdSummary: payload.cgpaOrGrade.trim()
+        ? `Officially Verified (${payload.cgpaOrGrade.trim()}) by ${issuer.name}`
+        : `Officially Issued & Signed by ${issuer.name}`,
+      shareToken,
+    };
+
+    const updatedRecords = [issuedRecord, ...records];
+    saveSandboxCertificates(updatedRecords);
+
+    appendIssuerAuditEvent({
+      actor: `University Admin (${issuer.name})`,
+      action: `Issued & Signed (${issuer.keyAlgorithm}) Credential for ${issuedRecord.studentName} (${issuedRecord.studentUsn})`,
+      targetCertificate: `${issuedRecord.title} • ${issuedRecord.shareToken}`,
+      outcome: 'SUCCESS',
+    });
+
+    return issuedRecord;
+  }
+}
+
+export async function revokeCertificate(
+  certificateId: string,
+  reason: string
+): Promise<CertificateRecord> {
+  try {
+    const res = await fetch(
+      `${API_BASE_URL}/issuer/certificates/${encodeURIComponent(certificateId)}/revoke`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
+      }
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as CertificateRecord;
+    setBackendMode(true);
+    return data;
+  } catch {
+    setBackendMode(false);
+    const records = loadSandboxCertificates();
+    const index = records.findIndex((r) => r.id === certificateId);
+    if (index === -1) {
+      throw new Error(`Certificate "${certificateId}" not found.`);
+    }
+
+    const existing = records[index];
+    const cleanReason =
+      reason.trim() || 'Administrative revocation by issuing authority';
+    const revocationAnomaly = `Credential revoked by ${existing.issuerName}: ${cleanReason}`;
+
+    const updatedCert: CertificateRecord = {
+      ...existing,
+      revocationStatus: 'REVOKED',
+      revocationReason: cleanReason,
+      revokedAt: new Date().toISOString(),
+      fraudRiskScore: Math.max(existing.fraudRiskScore, 65),
+      anomalies: existing.anomalies.includes(revocationAnomaly)
+        ? existing.anomalies
+        : [revocationAnomaly, ...existing.anomalies],
+    };
+
+    const nextRecords = [...records];
+    nextRecords[index] = updatedCert;
+    saveSandboxCertificates(nextRecords);
+
+    appendIssuerAuditEvent({
+      actor: `University Admin (${existing.issuerName})`,
+      action: `Revoked Credential (${cleanReason})`,
+      targetCertificate: `${existing.title} (${existing.id})`,
+      outcome: 'ALERT',
+    });
+
+    return updatedCert;
   }
 }
