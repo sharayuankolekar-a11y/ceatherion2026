@@ -91,6 +91,37 @@ export async function decodeQrUrlsFromPdf(buffer: Buffer, maxPages = 2): Promise
   return [...urls];
 }
 
+const COURSERA_BOILERPLATE_PATTERNS = [
+  /\ban\s+online\s+(?:non-credit\s+)?course\s+authorized\s+by\b/i,
+  /\band\s+offered\s+through\s+coursera\b/i,
+  /^has\s+successfully\s+completed\b/i,
+  /\binstructor\s+network\b/i,
+  /\bis\s+comprised\s+of\s+professionals\b/i,
+  /^verify\s+at\b/i,
+  /^https?:\/\//i,
+  /coursera\s+has\s+confirmed/i,
+  /c\s+o\s+u\s+r\s+s\s+e\s+r\s+a/i,
+  /this\s+certificate\s+attests/i,
+  /^--\s*\d+\s+of\s+\d+\s*--$/i,
+];
+
+function isBoilerplateLine(line: string): boolean {
+  return COURSERA_BOILERPLATE_PATTERNS.some(pattern => pattern.test(line));
+}
+
+function collapseLetterSpacedDate(line: string): string | null {
+  // Collapses "O c t 1 8 , 2 0 2 5" -> "Oct 18, 2025"
+  const compact = line.replace(/\s+/g, '');
+  const m = compact.match(/^([A-Za-z]{3,9})(\d{1,2}),(\d{4})$/);
+  if (!m) return null;
+  return `${m[1]} ${m[2]}, ${m[3]}`;
+}
+
+function isDateLine(line: string): boolean {
+  if (collapseLetterSpacedDate(line)) return true;
+  return /^(?:[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4}|(?:\d{1,4}[./-]){2}\d{1,4})$/i.test(line);
+}
+
 function extractCourseraSpecificFields(
   text: string,
   source: 'PDF_TEXT' | 'OCR',
@@ -102,25 +133,72 @@ function extractCourseraSpecificFields(
     .map(l => l.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 
-  // Pattern 1: "<Name> has successfully completed <Course>"
-  const completedMatch = text.match(
-    /([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,4})\s+has\s+successfully\s+completed\s+(?:the\s+online\s+(?:course|specialization)\s+)?([^\r\n.]{3,140})/i
-  );
-  if (completedMatch) {
-    const nameField = makeField(completedMatch[1], source, confidence);
-    const courseField = makeField(completedMatch[2]?.replace(/\s+an\s+online.*$/i, ''), source, confidence);
-    if (nameField) out.holderName = nameField;
-    if (courseField) out.courseName = courseField;
+  // Check for letter-spaced or standard date lines
+  for (const line of lines.slice(0, 6)) {
+    const collapsed = collapseLetterSpacedDate(line);
+    if (collapsed) {
+      const dateField = makeField(collapsed, source, confidence);
+      if (dateField) out.issueDate = dateField;
+      break;
+    }
   }
 
-  // Pattern 2: Line immediately before "has successfully completed"
-  if (!out.holderName) {
+  // Layout A (modern Coursera PDF):
+  //   <Date>
+  //   <Holder Name>
+  //   <Course Title>
+  //   an online [non-credit] course authorized by <Partner> and offered through Coursera
+  //   has successfully completed
+  const authIdx = lines.findIndex(line =>
+    /\ban\s+online\s+(?:non-credit\s+)?course\s+authorized\s+by\b/i.test(line) ||
+    /\band\s+offered\s+through\s+coursera\b/i.test(line)
+  );
+  if (authIdx > 0) {
+    const candidateLines = lines
+      .slice(0, authIdx)
+      .filter(line => !isBoilerplateLine(line) && !isDateLine(line));
+    if (candidateLines.length >= 2) {
+      const holder = makeField(candidateLines[candidateLines.length - 2], source, confidence);
+      const course = makeField(candidateLines[candidateLines.length - 1], source, confidence);
+      if (holder) out.holderName = holder;
+      if (course) out.courseName = course;
+    } else if (candidateLines.length === 1) {
+      const course = makeField(candidateLines[0], source, confidence);
+      if (course) out.courseName = course;
+    }
+  }
+
+  // Layout B (classic Coursera PDF): "<Name> has successfully completed <Course>"
+  if (!out.holderName || !out.courseName) {
+    const completedMatch = text.match(
+      /([A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,5})\s+has\s+successfully\s+completed\s+(?:the\s+online\s+(?:course|specialization)\s+)?([^\r\n.]{3,140})/i
+    );
+    if (completedMatch) {
+      const rawHolder = completedMatch[1]?.trim() ?? '';
+      const rawCourse = completedMatch[2]?.replace(/\s+an\s+online.*$/i, '').trim() ?? '';
+      if (!out.holderName && rawHolder && !isBoilerplateLine(rawHolder)) {
+        const nameField = makeField(rawHolder, source, confidence);
+        if (nameField) out.holderName = nameField;
+      }
+      if (!out.courseName && rawCourse && !isBoilerplateLine(rawCourse)) {
+        const courseField = makeField(rawCourse, source, confidence);
+        if (courseField) out.courseName = courseField;
+      }
+    }
+  }
+
+  // Layout C: Line immediately before/after "has successfully completed", excluding provider descriptions
+  if (!out.holderName || !out.courseName) {
     const idx = lines.findIndex(line => /^has\s+successfully\s+completed/i.test(line));
     if (idx > 0) {
-      const candidate = makeField(lines[idx - 1], source, confidence);
-      if (candidate) out.holderName = candidate;
-      if (!out.courseName && idx + 1 < lines.length) {
-        const courseCandidate = makeField(lines[idx + 1], source, confidence);
+      const before = lines[idx - 1] ?? '';
+      const after = lines[idx + 1] ?? '';
+      if (!out.holderName && before && !isBoilerplateLine(before) && !isDateLine(before)) {
+        const candidate = makeField(before, source, confidence);
+        if (candidate) out.holderName = candidate;
+      }
+      if (!out.courseName && after && !isBoilerplateLine(after) && !isDateLine(after)) {
+        const courseCandidate = makeField(after, source, confidence);
         if (courseCandidate) out.courseName = courseCandidate;
       }
     }

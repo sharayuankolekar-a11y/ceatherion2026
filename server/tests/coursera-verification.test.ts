@@ -463,4 +463,95 @@ describe('CERTISHIELD Coursera & Cybersecurity Verification Pipeline', () => {
     expect(report.comparison.fields.find(f => f.field === 'certificateId')?.status).toBe('MATCH');
     expect(report.finalStatus).toBe('INCONCLUSIVE');
   });
+
+  it('TEST 13: Real Coursera PDF layout + official HTML with date, duration, and &#x27; verifies cleanly and covers altered/missing cases', async () => {
+    const realRawText = [
+      'O c t 1 8 , 2 0 2 5',
+      'Suhas S Pai',
+      'Introduction to Java',
+      'an online course authorized by LearnQuest and offered through Coursera',
+      'has successfully completed',
+      "LearnQuest's Instructor Network is comprised of professionals",
+      'across hundreds of technology disciplines from around the',
+      'world.',
+      'Verify at:',
+      'https://coursera.org/verify/EFP1Z97T24O0',
+      'C o u r s e ra h a s c o n f i r m e d t h e i d e n t i t y o f t h i s i n d i v i d u a l a n d t h e i r',
+      'p a r t i c i p a t i o n i n t h e c o u r s e .',
+    ].join('\n');
+
+    const officialHtmlWithDateAndEntities = `
+      <!doctype html>
+      <html>
+        <head>
+          <title>Completion Certificate for Introduction to Java | Coursera</title>
+          <meta property="og:title" content="Completion Certificate for Introduction to Java | Coursera" />
+        </head>
+        <body>
+          <div>Completed by Suhas S Pai October 18, 2025 11 hours (approximately) Suhas S Pai&#x27;s account is verified. Coursera certifies their successful completion of Introduction to Java</div>
+          <div>Certificate ID: EFP1Z97T24O0</div>
+        </body>
+      </html>
+    `;
+
+    const mockFetch: typeof fetch = async () =>
+      new Response(officialHtmlWithDateAndEntities, {
+        status: 200,
+        headers: { 'content-type': 'text/html' },
+      });
+
+    const pdf = makeMinimalPdf('Coursera Certificate');
+
+    // 1. Genuine Coursera certificate -> VERIFIED, provider description never chosen
+    const genuine = await runCompleteCertificateVerification('cert-13a', pdf, {
+      parser: makeTextParser(realRawText),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(genuine.extractedDetails.holderName?.raw).toBe('Suhas S Pai');
+    expect(genuine.extractedDetails.courseName?.raw).toBe('Introduction to Java');
+    expect(genuine.extractedDetails.certificateId?.raw).toBe('EFP1Z97T24O0');
+    expect(genuine.officialVerification.officialRecord?.holderName).toBe('Suhas S Pai');
+    expect(genuine.officialVerification.officialRecord?.courseName).toBe('Introduction to Java');
+    expect(genuine.finalStatus).toBe('VERIFIED');
+
+    // 2. Altered holder name -> SUSPICIOUS
+    const alteredHolder = await runCompleteCertificateVerification('cert-13b', pdf, {
+      parser: makeTextParser(realRawText.replace('Suhas S Pai', 'Rahul Verma')),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(alteredHolder.finalStatus).toBe('SUSPICIOUS');
+    expect(alteredHolder.comparison.fields.find(f => f.field === 'holderName')?.status).toBe('MISMATCH');
+
+    // 3. Altered course name -> SUSPICIOUS
+    const alteredCourse = await runCompleteCertificateVerification('cert-13c', pdf, {
+      parser: makeTextParser(realRawText.replace('Introduction to Java', 'Python for Everybody')),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(alteredCourse.finalStatus).toBe('SUSPICIOUS');
+    expect(alteredCourse.comparison.fields.find(f => f.field === 'courseName')?.status).toBe('MISMATCH');
+
+    // 4. Correct ID & course, missing holder name -> INCONCLUSIVE (and provider bio never becomes holderName)
+    const missingHolder = await runCompleteCertificateVerification('cert-13d', pdf, {
+      parser: makeTextParser(realRawText.replace('Suhas S Pai\n', '')),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(missingHolder.extractedDetails.holderName).toBeNull();
+    expect(missingHolder.finalStatus).toBe('INCONCLUSIVE');
+
+    // 5. Correct ID & holder, missing course name -> INCONCLUSIVE (and provider bio never becomes courseName)
+    const missingCourse = await runCompleteCertificateVerification('cert-13e', pdf, {
+      parser: makeTextParser(
+        [
+          'O c t 1 8 , 2 0 2 5',
+          'Suhas S Pai',
+          'has successfully completed',
+          "LearnQuest's Instructor Network is comprised of professionals",
+          'https://coursera.org/verify/EFP1Z97T24O0',
+        ].join('\n')
+      ),
+      adapterOptions: { fetchFn: mockFetch, dnsLookup: publicDnsLookup },
+    });
+    expect(missingCourse.extractedDetails.courseName).toBeNull();
+    expect(missingCourse.finalStatus).toBe('INCONCLUSIVE');
+  });
 });

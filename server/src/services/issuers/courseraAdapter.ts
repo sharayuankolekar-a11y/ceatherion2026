@@ -10,11 +10,14 @@ const COURSERA_ALLOWED_HOSTNAMES = new Set(['coursera.org', 'www.coursera.org'])
 
 function decodeHtmlEntities(input: string): string {
   return input
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -91,7 +94,7 @@ function parseCourseraHtml(html: string, url: string): OfficialCredentialRecord 
   let courseName = ldCourse;
 
   const verifiedSentence = visibleText.match(
-    /([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,4})'s account is verified\.\s*Coursera certifies their successful completion of\s+(.+?)(?:\s+Certificate ID|\s+Verify|\s*$)/i
+    /([A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,5})'s account is verified\.\s*Coursera certifies their successful completion of\s+(.+?)(?:\s+Certificate\s*ID|\s+Verify|\s*$)/
   );
   if (verifiedSentence) {
     holderName = holderName ?? verifiedSentence[1]?.trim() ?? null;
@@ -100,9 +103,15 @@ function parseCourseraHtml(html: string, url: string): OfficialCredentialRecord 
 
   if (!holderName) {
     const completedBy =
-      visibleText.match(/Completed by\s+(.+?)(?:\s+Certificate\s*ID|\s+Verify|\s+Coursera|\s*$)/i)?.[1] ??
+      visibleText.match(
+        /Completed by\s+(.+?)(?=\s+(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}|\d+\s+hours?|Certificate\s*ID|Verify|Coursera|[A-Za-z.'-]+'s account)|$)/i
+      )?.[1] ??
       ogDescription?.match(/(?:earned by|completed by|awarded to)\s+([A-Z][A-Za-z.'-]+(?:\s+[A-Z][A-Za-z.'-]+){0,4})/i)?.[1];
-    if (completedBy) holderName = completedBy.trim();
+    if (completedBy) {
+      holderName = completedBy
+        .replace(/\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{1,2},?\s+\d{4}.*$/i, '')
+        .trim();
+    }
   }
 
   if (!courseName) {
