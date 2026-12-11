@@ -1,18 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
+import { QRCodeCanvas } from 'qrcode.react';
 import {
   ArrowUpRight,
   Check,
   Copy,
-  Eye,
-  EyeOff,
+  Download,
   FileText,
   Fingerprint,
   GraduationCap,
   Loader2,
   QrCode,
-  RefreshCw,
+  Send,
   ShieldAlert,
   ShieldCheck,
   UploadCloud,
@@ -21,13 +20,15 @@ import {
 import { StatusBadge } from '../../components/StatusBadge';
 import {
   createShareConfig,
+  DEFAULT_FIELD_PRIVACY,
   getPrimarySecurityStatus,
   getStudentCertificates,
-  registerRotatingNonce,
+  sendQrToRecruiterInbox,
   uploadCertificate,
 } from '../../services/api';
 import type {
   CertificateRecord,
+  FieldPrivacySettings,
   SharePermissionConfig,
 } from '../../types/certishield';
 
@@ -41,36 +42,63 @@ const ISSUER_OPTIONS = [
   'Other Organization',
 ] as const;
 
-const QR_ROTATION_INTERVAL_MS = 250;
+const PRIVACY_TOGGLE_ITEMS: Array<{
+  key: keyof FieldPrivacySettings;
+  label: string;
+  offHint: string;
+}> = [
+  {
+    key: 'showFullName',
+    label: 'Full Name',
+    offHint: 'Hidden by Candidate when OFF',
+  },
+  {
+    key: 'showIssuingOrganization',
+    label: 'Issuing University / Organization',
+    offHint: 'Hidden by Candidate when OFF',
+  },
+  {
+    key: 'showDegreeTitle',
+    label: 'Degree / Certificate Title',
+    offHint: 'Hidden by Candidate when OFF',
+  },
+  {
+    key: 'showExactCgpa',
+    label: 'Exact CGPA / Score',
+    offHint: 'Shows "Eligibility Verified (Exact Score Hidden)" when OFF',
+  },
+  {
+    key: 'showHomeAddress',
+    label: 'Home Address',
+    offHint: 'Hidden by Candidate when OFF',
+  },
+  {
+    key: 'showPhoneNumber',
+    label: 'Phone Number',
+    offHint: 'Hidden by Candidate when OFF',
+  },
+];
 
-function createAntiReplayNonce(): string {
-  const bytes = new Uint8Array(4);
-  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-    return (
-      '0x' +
-      Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
-        .join('')
-        .toUpperCase()
-    );
-  }
-  return '0x' + Math.random().toString(16).slice(2, 10).toUpperCase();
-}
-
-function formatCountdown(msRemaining: number): string {
-  if (msRemaining <= 0) return 'Expired';
-  const totalSeconds = Math.floor(msRemaining / 1000);
-  const days = Math.floor(totalSeconds / 86400);
-  const hours = Math.floor((totalSeconds % 86400) / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
-  return `${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`;
+function exportQrCanvasAsPngDataUrl(
+  sourceCanvas: HTMLCanvasElement | null
+): string {
+  if (!sourceCanvas) return '';
+  const pad = 20;
+  const out = document.createElement('canvas');
+  out.width = sourceCanvas.width + pad * 2;
+  out.height = sourceCanvas.height + pad * 2;
+  const ctx = out.getContext('2d');
+  if (!ctx) return sourceCanvas.toDataURL('image/png');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, out.width, out.height);
+  ctx.drawImage(sourceCanvas, pad, pad);
+  return out.toDataURL('image/png');
 }
 
 export const StudentDashboard: React.FC = () => {
   const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const qrWrapperRef = useRef<HTMLDivElement | null>(null);
 
   const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -88,46 +116,19 @@ export const StudentDashboard: React.FC = () => {
   // Copy feedback
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Dynamic QR Modal
+  // Static QR + Privacy Modal state
   const [shareCert, setShareCert] = useState<CertificateRecord | null>(null);
   const [shareConfig, setShareConfig] = useState<SharePermissionConfig | null>(
     null
   );
   const [shareLoading, setShareLoading] = useState(false);
-  const [selectiveOnly, setSelectiveOnly] = useState(true);
-  const [hideAddress, setHideAddress] = useState(true);
-  const [hidePhone, setHidePhone] = useState(true);
+  const [fieldPrivacy, setFieldPrivacy] = useState<FieldPrivacySettings>({
+    ...DEFAULT_FIELD_PRIVACY,
+  });
   const [expiryHours, setExpiryHours] = useState('24');
-  const [dynamicNonce, setDynamicNonce] = useState<string>(() =>
-    createAntiReplayNonce()
-  );
-  const [rotationEpochMs, setRotationEpochMs] = useState<number>(() =>
-    Date.now()
-  );
-  const [countdownNow, setCountdownNow] = useState<number>(() => Date.now());
   const [tokenCopied, setTokenCopied] = useState(false);
-
-  useEffect(() => {
-    if (!shareCert || !shareConfig) return;
-
-    const rotationTimer = window.setInterval(() => {
-      const nextNonce = createAntiReplayNonce();
-      const now = Date.now();
-      setDynamicNonce(nextNonce);
-      setRotationEpochMs(now);
-      setCountdownNow(now);
-      registerRotatingNonce(shareCert.id, shareConfig.shareToken, nextNonce);
-    }, QR_ROTATION_INTERVAL_MS);
-
-    const tickTimer = window.setInterval(() => {
-      setCountdownNow(Date.now());
-    }, 50);
-
-    return () => {
-      window.clearInterval(rotationTimer);
-      window.clearInterval(tickTimer);
-    };
-  }, [shareCert, shareConfig]);
+  const [sendingToRecruiter, setSendingToRecruiter] = useState(false);
+  const [recruiterToast, setRecruiterToast] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -275,33 +276,27 @@ export const StudentDashboard: React.FC = () => {
     }
   };
 
-  const regenerateShareConfig = async (
+  const buildShareConfigForPrivacy = async (
     cert: CertificateRecord,
-    opts: {
-      selective: boolean;
-      hideAddr: boolean;
-      hideTel: boolean;
-      hours: string;
-    }
+    privacy: FieldPrivacySettings,
+    hours: string
   ) => {
     setShareLoading(true);
     try {
       const expiresAt = new Date(
-        Date.now() + Number(opts.hours) * 60 * 60 * 1000
+        Date.now() + Number(hours) * 60 * 60 * 1000
       ).toISOString();
       const cfg = await createShareConfig(cert.id, {
-        discloseFullDetails: !opts.selective,
-        selectiveDisclosureThresholdOnly: opts.selective,
+        discloseFullDetails:
+          privacy.showExactCgpa &&
+          privacy.showHomeAddress &&
+          privacy.showPhoneNumber,
+        selectiveDisclosureThresholdOnly: !privacy.showExactCgpa,
         expiresAt,
-        hidePersonalAddress: opts.hideAddr,
-        hidePhoneNumber: opts.hideTel,
+        hidePersonalAddress: !privacy.showHomeAddress,
+        hidePhoneNumber: !privacy.showPhoneNumber,
+        privacy,
       });
-      const initialNonce = createAntiReplayNonce();
-      const now = Date.now();
-      registerRotatingNonce(cert.id, cfg.shareToken, initialNonce);
-      setDynamicNonce(initialNonce);
-      setRotationEpochMs(now);
-      setCountdownNow(now);
       setShareConfig(cfg);
     } finally {
       setShareLoading(false);
@@ -309,50 +304,77 @@ export const StudentDashboard: React.FC = () => {
   };
 
   const openShareModal = (cert: CertificateRecord) => {
+    const resetPrivacy: FieldPrivacySettings = { ...DEFAULT_FIELD_PRIVACY };
     setShareCert(cert);
+    setFieldPrivacy(resetPrivacy);
     setTokenCopied(false);
-    void regenerateShareConfig(cert, {
-      selective: selectiveOnly,
-      hideAddr: hideAddress,
-      hideTel: hidePhone,
-      hours: expiryHours,
-    });
+    setRecruiterToast(null);
+    void buildShareConfigForPrivacy(cert, resetPrivacy, expiryHours);
   };
 
-  const handleToggleShareOption = (next: {
-    selective?: boolean;
-    hideAddr?: boolean;
-    hideTel?: boolean;
-    hours?: string;
-  }) => {
-    const updated = {
-      selective: next.selective ?? selectiveOnly,
-      hideAddr: next.hideAddr ?? hideAddress,
-      hideTel: next.hideTel ?? hidePhone,
-      hours: next.hours ?? expiryHours,
+  const handleTogglePrivacyField = (key: keyof FieldPrivacySettings) => {
+    const nextPrivacy: FieldPrivacySettings = {
+      ...fieldPrivacy,
+      [key]: !fieldPrivacy[key],
     };
-    setSelectiveOnly(updated.selective);
-    setHideAddress(updated.hideAddr);
-    setHidePhone(updated.hideTel);
-    setExpiryHours(updated.hours);
-
+    setFieldPrivacy(nextPrivacy);
     if (shareCert) {
-      void regenerateShareConfig(shareCert, updated);
+      void buildShareConfigForPrivacy(shareCert, nextPrivacy, expiryHours);
     }
   };
 
-  const dynamicQrUrl = shareConfig
+  const handleExpiryChange = (hours: string) => {
+    setExpiryHours(hours);
+    if (shareCert) {
+      void buildShareConfigForPrivacy(shareCert, fieldPrivacy, hours);
+    }
+  };
+
+  const staticQrUrl = shareConfig
     ? `${window.location.origin}/recruiter?token=${encodeURIComponent(
         shareConfig.shareToken
-      )}&nonce=${encodeURIComponent(dynamicNonce)}&exp=${Math.floor(
-        new Date(shareConfig.expiresAt).getTime() / 1000
       )}`
     : '';
+
+  const getPaddedQrPngDataUrl = (): string => {
+    const canvas = qrWrapperRef.current?.querySelector('canvas') || null;
+    return exportQrCanvasAsPngDataUrl(canvas);
+  };
+
+  const handleDownloadQrPng = () => {
+    if (!shareConfig) return;
+    const dataUrl = getPaddedQrPngDataUrl();
+    if (!dataUrl) return;
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = `certishield-qr-${shareConfig.shareToken}.png`;
+    link.click();
+  };
+
+  const handleSendToRecruiterInbox = async () => {
+    if (!shareCert || !shareConfig) return;
+    setSendingToRecruiter(true);
+    setRecruiterToast(null);
+    try {
+      const qrDataUrl = getPaddedQrPngDataUrl();
+      await sendQrToRecruiterInbox({
+        certificateId: shareCert.id,
+        shareToken: shareConfig.shareToken,
+        qrPayload: staticQrUrl,
+        qrDataUrl,
+        expiresAt: shareConfig.expiresAt,
+        privacy: fieldPrivacy,
+      });
+      setRecruiterToast('QR Code sent to Recruiter Portal!');
+    } finally {
+      setSendingToRecruiter(false);
+    }
+  };
 
   const handleCopyToken = async () => {
     if (!shareConfig) return;
     try {
-      await navigator.clipboard.writeText(dynamicQrUrl);
+      await navigator.clipboard.writeText(staticQrUrl);
       setTokenCopied(true);
       window.setTimeout(() => setTokenCopied(false), 1800);
     } catch {
@@ -362,33 +384,10 @@ export const StudentDashboard: React.FC = () => {
 
   const handleOpenInRecruiter = () => {
     if (!shareConfig) return;
-    registerRotatingNonce(
-      shareConfig.certificateId,
-      shareConfig.shareToken,
-      dynamicNonce
-    );
     const token = shareConfig.shareToken;
-    const exp = Math.floor(new Date(shareConfig.expiresAt).getTime() / 1000);
     setShareCert(null);
-    navigate(
-      `/recruiter?token=${encodeURIComponent(token)}&nonce=${encodeURIComponent(
-        dynamicNonce
-      )}&exp=${exp}`
-    );
+    navigate(`/recruiter?token=${encodeURIComponent(token)}`);
   };
-
-  const elapsedInCycleMs = Math.max(
-    0,
-    Math.min(QR_ROTATION_INTERVAL_MS, countdownNow - rotationEpochMs)
-  );
-  const remainingCycleMs = Math.max(
-    0,
-    QR_ROTATION_INTERVAL_MS - elapsedInCycleMs
-  );
-  const rotationProgressPct = Math.max(
-    0,
-    Math.min(100, (remainingCycleMs / QR_ROTATION_INTERVAL_MS) * 100)
-  );
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
@@ -657,26 +656,26 @@ export const StudentDashboard: React.FC = () => {
         )}
       </section>
 
-      {/* Privacy-Preserving Share & Rotating QR Modal */}
+      {/* Static QR + Individual Field Privacy Toggles + Send to Recruiter Modal */}
       {shareCert && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Generate Dynamic QR Code"
+          aria-label="Share Credential QR Code"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
           onClick={() => setShareCert(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-gray-800 bg-gray-900 p-5 sm:p-6"
+            className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-gray-800 bg-gray-900 p-5 sm:p-6"
           >
             <div className="flex items-start justify-between gap-4 border-b border-gray-800 pb-4">
               <div>
                 <p className="font-mono text-xs uppercase tracking-wider text-gray-400">
-                  Zero-Trust Selective Disclosure
+                  Privacy-Preserving Selective Disclosure
                 </p>
                 <h3 className="mt-1 text-lg font-bold text-white">
-                  Share Credential via Dynamic QR
+                  Share Credential QR &amp; Field Privacy Controls
                 </h3>
                 <p className="mt-0.5 text-xs text-gray-300">
                   {shareCert.title}
@@ -693,75 +692,49 @@ export const StudentDashboard: React.FC = () => {
             </div>
 
             <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-2">
-              {/* Privacy Toggles */}
-              <div className="space-y-3">
+              {/* Individual Field Privacy Toggles */}
+              <div className="space-y-2.5">
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-gray-300">
-                  Privacy Toggles
+                  Disclosed Field Controls
                 </h4>
 
-                <label className="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-950 p-3 cursor-pointer">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                      {selectiveOnly ? (
-                        <EyeOff className="h-3.5 w-3.5 text-blue-400" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5 text-gray-300" />
-                      )}
-                      <span>Prove Threshold / Qualification Only</span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-gray-400">
-                      Shares eligibility proof without full transcript details.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={selectiveOnly}
-                    onChange={(e) =>
-                      handleToggleShareOption({ selective: e.target.checked })
-                    }
-                    className="mt-1 h-4 w-4 accent-blue-500"
-                  />
-                </label>
+                {PRIVACY_TOGGLE_ITEMS.map(({ key, label, offHint }) => {
+                  const enabled = fieldPrivacy[key];
+                  return (
+                    <label
+                      key={key}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-gray-800 bg-gray-950 px-3.5 py-2.5 cursor-pointer hover:border-gray-700"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-white">
+                          {label}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-gray-400">
+                          {enabled ? 'Visible to Recruiter' : offHint}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={enabled}
+                        onClick={() => handleTogglePrivacyField(key)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                          enabled
+                            ? 'border-blue-500 bg-blue-600'
+                            : 'border-gray-700 bg-gray-800'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition-transform ${
+                            enabled ? 'translate-x-4' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </label>
+                  );
+                })}
 
-                <label className="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-950 p-3 cursor-pointer">
-                  <div>
-                    <div className="text-xs font-semibold text-white">
-                      Hide Personal Address
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-gray-400">
-                      Masks residential address from recruiter view.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={hideAddress}
-                    onChange={(e) =>
-                      handleToggleShareOption({ hideAddr: e.target.checked })
-                    }
-                    className="mt-1 h-4 w-4 accent-blue-500"
-                  />
-                </label>
-
-                <label className="flex items-start justify-between gap-3 rounded-lg border border-gray-800 bg-gray-950 p-3 cursor-pointer">
-                  <div>
-                    <div className="text-xs font-semibold text-white">
-                      Hide Phone Number
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-gray-400">
-                      Prevents personal contact exposure.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={hidePhone}
-                    onChange={(e) =>
-                      handleToggleShareOption({ hideTel: e.target.checked })
-                    }
-                    className="mt-1 h-4 w-4 accent-blue-500"
-                  />
-                </label>
-
-                <div>
+                <div className="pt-1">
                   <label
                     htmlFor="share-expiry-select"
                     className="block text-xs font-medium text-gray-300"
@@ -771,9 +744,7 @@ export const StudentDashboard: React.FC = () => {
                   <select
                     id="share-expiry-select"
                     value={expiryHours}
-                    onChange={(e) =>
-                      handleToggleShareOption({ hours: e.target.value })
-                    }
+                    onChange={(e) => handleExpiryChange(e.target.value)}
                     className="mt-1.5 w-full rounded-lg border border-gray-800 bg-gray-950 px-3 py-2 text-xs text-gray-100 focus:border-blue-500 focus:outline-none"
                   >
                     <option value="1">1 Hour</option>
@@ -784,7 +755,7 @@ export const StudentDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* Live Rotating QR Code Display */}
+              {/* Static QR Code Display & Actions */}
               <div className="flex flex-col items-center justify-between rounded-xl border border-gray-800 bg-gray-950 p-4 text-center">
                 {shareLoading || !shareConfig ? (
                   <div className="flex h-48 items-center justify-center">
@@ -792,102 +763,91 @@ export const StudentDashboard: React.FC = () => {
                   </div>
                 ) : (
                   <>
-                    <div className="rounded-lg bg-white p-3">
-                      <QRCodeSVG
-                        value={dynamicQrUrl}
-                        size={168}
+                    <div
+                      ref={qrWrapperRef}
+                      className="rounded-lg bg-white p-3"
+                    >
+                      <QRCodeCanvas
+                        value={staticQrUrl}
+                        size={176}
                         level="M"
                         bgColor="#FFFFFF"
                         fgColor="#090D16"
+                        includeMargin
                       />
                     </div>
 
-                    <div className="mt-3 w-full space-y-2">
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-gray-800 bg-gray-900 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-gray-200">
-                        <span className="inline-flex items-center gap-1.5">
-                          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-                          <span>
-                            HIGH-FREQUENCY TOTP QR • Rotating every 250ms
-                            (4x/sec)
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            shareCert &&
-                            void regenerateShareConfig(shareCert, {
-                              selective: selectiveOnly,
-                              hideAddr: hideAddress,
-                              hideTel: hidePhone,
-                              hours: expiryHours,
-                            })
-                          }
-                          title="Force immediate nonce rotation"
-                          className="inline-flex items-center gap-1 text-gray-300 hover:text-white cursor-pointer"
-                        >
-                          <RefreshCw className="h-3 w-3" />
-                        </button>
+                    <div className="mt-3 w-full space-y-1.5">
+                      <div className="text-[11px] font-medium text-gray-400">
+                        Static Scoped Verification Token
                       </div>
-
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-800">
-                        <div
-                          className="h-full rounded-full bg-blue-500 transition-all duration-75 ease-linear"
-                          style={{ width: `${rotationProgressPct}%` }}
-                        />
-                      </div>
-
                       <div className="rounded-lg border border-gray-800 bg-gray-900 px-3 py-1.5 font-mono text-xs font-semibold text-gray-200 break-all">
                         {shareConfig.shareToken}
                       </div>
-
-                      <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-gray-800 bg-gray-900 px-2.5 py-1 font-mono text-[10px]">
-                        <span className="text-gray-300">
-                          Nonce:{' '}
-                          <span className="font-semibold text-emerald-300">
-                            {dynamicNonce}
-                          </span>
-                        </span>
-                        <span className="text-gray-300">
-                          Grace: <span className="text-gray-100">15s</span>
-                        </span>
-                        <span className="text-gray-300">
-                          TTL:{' '}
-                          {formatCountdown(
-                            new Date(shareConfig.expiresAt).getTime() -
-                              countdownNow
-                          )}
-                        </span>
+                      <div className="text-[10px] text-gray-400">
+                        Expires:{' '}
+                        {new Date(shareConfig.expiresAt).toLocaleString()}
                       </div>
                     </div>
+
+                    {recruiterToast && (
+                      <div className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-800 bg-emerald-950 px-3 py-2 text-xs font-medium text-emerald-300">
+                        <Check className="h-3.5 w-3.5" />
+                        <span>{recruiterToast}</span>
+                      </div>
+                    )}
 
                     <div className="mt-4 flex w-full flex-col gap-2">
                       <button
                         type="button"
-                        onClick={handleCopyToken}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700 cursor-pointer"
+                        disabled={sendingToRecruiter}
+                        onClick={handleSendToRecruiterInbox}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-blue-500 disabled:opacity-60 cursor-pointer"
                       >
-                        {tokenCopied ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                            <span className="text-emerald-300">
-                              Dynamic QR Link Copied!
-                            </span>
-                          </>
+                        {sendingToRecruiter ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>Copy Dynamic QR Link</span>
-                          </>
+                          <Send className="h-3.5 w-3.5" />
                         )}
+                        <span>Send QR to Recruiter Inbox</span>
                       </button>
+
                       <button
                         type="button"
-                        onClick={handleOpenInRecruiter}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-500 cursor-pointer"
+                        onClick={handleDownloadQrPng}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-medium text-gray-200 hover:bg-gray-700 cursor-pointer"
                       >
-                        <span>Open in Recruiter Portal</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Download QR for Resume (PNG)</span>
                       </button>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCopyToken}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-2 text-xs font-medium text-gray-300 hover:bg-gray-800 cursor-pointer"
+                        >
+                          {tokenCopied ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                              <span className="text-emerald-300">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy Link</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleOpenInRecruiter}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-700 bg-gray-900 px-2.5 py-2 text-xs font-medium text-gray-200 hover:bg-gray-800 cursor-pointer"
+                        >
+                          <span>Recruiter View</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </>
                 )}

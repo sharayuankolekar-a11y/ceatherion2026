@@ -107,6 +107,32 @@ export interface AuditTrailEntry {
   details?: string;
 }
 
+export interface FieldPrivacySettings {
+  showFullName: boolean;
+  showIssuingOrganization: boolean;
+  showDegreeTitle: boolean;
+  showExactCgpa: boolean;
+  showHomeAddress: boolean;
+  showPhoneNumber: boolean;
+}
+
+export interface RecruiterInboxSubmission {
+  id: string;
+  certificateId: string;
+  shareToken: string;
+  qrPayload: string;
+  qrDataUrl: string;
+  sentAt: string;
+  expiresAt: string;
+  privacy: FieldPrivacySettings;
+  certificateTitle: string;
+  issuerName: string;
+  candidateName: string;
+  fileName: string;
+  filePreviewDataUrl?: string;
+  fileMimeType?: string;
+}
+
 export interface SecurityVerificationReport {
   certificateId: string;
   title: string;
@@ -116,6 +142,17 @@ export interface SecurityVerificationReport {
   studentLabel: string;
   selectiveDisclosureApplied: boolean;
   thresholdStatement?: string;
+  privacy?: FieldPrivacySettings;
+  disclosedProfile?: {
+    fullName: string;
+    issuingOrganization: string;
+    degreeTitle: string;
+    cgpaOrScore: string;
+    homeAddress: string;
+    phoneNumber: string;
+  };
+  filePreviewDataUrl?: string;
+  fileMimeType?: string;
   // 1. Document Integrity Status
   documentIntegrityStatus: {
     status: SecurityStatus;
@@ -197,6 +234,7 @@ export interface SharePermissionConfig {
   expiresAt: string;
   hidePersonalAddress?: boolean;
   hidePhoneNumber?: boolean;
+  privacy?: FieldPrivacySettings;
   recruiterId?: string;
   shareId?: string;
 }

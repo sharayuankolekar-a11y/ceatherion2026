@@ -7,11 +7,13 @@ import type {
   BackendVerificationResponse,
   CertificateRecord,
   DocumentType,
+  FieldPrivacySettings,
   IssueOfficialCertificatePayload,
   IssuerApprovalStatus,
   IssuerAuditEvent,
   IssuerOrganizationProfile,
   KeyAlgorithm,
+  RecruiterInboxSubmission,
   SecurityStatus,
   SecurityVerificationReport,
   SharePermissionConfig,
@@ -48,6 +50,148 @@ const SANDBOX_SHARES_KEY = 'certishield_sandbox_shares_v1';
 const SANDBOX_ISSUER_KEY = 'certishield_sandbox_issuer_v1';
 const SANDBOX_ISSUER_AUDIT_KEY = 'certishield_sandbox_issuer_audit_v1';
 const SANDBOX_NONCE_HISTORY_KEY = 'certishield_rotating_nonces_v1';
+const SANDBOX_RECRUITER_INBOX_KEY = 'certishield_recruiter_inbox_v1';
+const SANDBOX_PREVIEWS_KEY = 'certishield_file_previews_v1';
+
+export const DEFAULT_FIELD_PRIVACY: FieldPrivacySettings = {
+  showFullName: true,
+  showIssuingOrganization: true,
+  showDegreeTitle: true,
+  showExactCgpa: false,
+  showHomeAddress: false,
+  showPhoneNumber: false,
+};
+
+interface StoredPreview {
+  dataUrl: string;
+  mimeType: string;
+}
+
+function loadPreviewMap(): Record<string, StoredPreview> {
+  try {
+    const raw = localStorage.getItem(SANDBOX_PREVIEWS_KEY);
+    if (raw) {
+      return JSON.parse(raw) as Record<string, StoredPreview>;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return {};
+}
+
+async function saveCertificateFilePreview(
+  certificateId: string,
+  file: File
+): Promise<void> {
+  if (file.size > 1_800_000) return;
+  try {
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('File read failed'));
+      reader.readAsDataURL(file);
+    });
+    if (!dataUrl) return;
+    const map = loadPreviewMap();
+    map[certificateId] = {
+      dataUrl,
+      mimeType: file.type || 'application/pdf',
+    };
+    localStorage.setItem(SANDBOX_PREVIEWS_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore localStorage quota errors
+  }
+}
+
+export function getCertificateFilePreview(
+  certificateId: string
+): StoredPreview | undefined {
+  return loadPreviewMap()[certificateId];
+}
+
+function loadRecruiterInbox(): RecruiterInboxSubmission[] {
+  try {
+    const raw = localStorage.getItem(SANDBOX_RECRUITER_INBOX_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as RecruiterInboxSubmission[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return [];
+}
+
+function saveRecruiterInbox(items: RecruiterInboxSubmission[]): void {
+  try {
+    localStorage.setItem(SANDBOX_RECRUITER_INBOX_KEY, JSON.stringify(items));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export async function getRecruiterInbox(): Promise<
+  RecruiterInboxSubmission[]
+> {
+  return loadRecruiterInbox();
+}
+
+export async function sendQrToRecruiterInbox(input: {
+  certificateId: string;
+  shareToken: string;
+  qrPayload: string;
+  qrDataUrl: string;
+  expiresAt: string;
+  privacy: FieldPrivacySettings;
+}): Promise<RecruiterInboxSubmission> {
+  const certs = loadSandboxCertificates();
+  const cert = certs.find((c) => c.id === input.certificateId);
+  const preview = getCertificateFilePreview(input.certificateId);
+
+  const shareConfig: SharePermissionConfig = {
+    certificateId: input.certificateId,
+    shareToken: input.shareToken,
+    qrPayload: input.qrPayload,
+    discloseFullDetails:
+      input.privacy.showExactCgpa &&
+      input.privacy.showHomeAddress &&
+      input.privacy.showPhoneNumber,
+    selectiveDisclosureThresholdOnly: !input.privacy.showExactCgpa,
+    expiresAt: input.expiresAt,
+    hidePersonalAddress: !input.privacy.showHomeAddress,
+    hidePhoneNumber: !input.privacy.showPhoneNumber,
+    privacy: input.privacy,
+  };
+
+  const shares = loadSandboxShares();
+  shares[input.shareToken.toUpperCase()] = shareConfig;
+  shares[input.certificateId] = shareConfig;
+  saveSandboxShares(shares);
+
+  const submission: RecruiterInboxSubmission = {
+    id: `inbox-${Date.now().toString(36)}`,
+    certificateId: input.certificateId,
+    shareToken: input.shareToken,
+    qrPayload: input.qrPayload,
+    qrDataUrl: input.qrDataUrl,
+    sentAt: new Date().toISOString(),
+    expiresAt: input.expiresAt,
+    privacy: input.privacy,
+    certificateTitle: cert?.title || `Credential ${input.certificateId}`,
+    issuerName: cert?.issuerName || 'Self-Submitted',
+    candidateName: cert?.studentName || 'Sharayu Deshmukh',
+    fileName: cert?.fileName || 'certificate.pdf',
+    filePreviewDataUrl: preview?.dataUrl,
+    fileMimeType: preview?.mimeType,
+  };
+
+  const existing = loadRecruiterInbox().filter(
+    (item) => item.shareToken.toUpperCase() !== input.shareToken.toUpperCase()
+  );
+  const next = [submission, ...existing];
+  saveRecruiterInbox(next);
+  return submission;
+}
 
 const NONCE_ACTIVE_WINDOW_MS = 250;
 const NONCE_GRACE_WINDOW_MS = 15000;
@@ -475,8 +619,47 @@ function buildReportFromCertificate(
           : 'LOW';
 
   const selectiveApplied = Boolean(
-    shareConfig?.selectiveDisclosureThresholdOnly
+    shareConfig?.selectiveDisclosureThresholdOnly ||
+      (shareConfig?.privacy &&
+        (!shareConfig.privacy.showExactCgpa ||
+          !shareConfig.privacy.showHomeAddress ||
+          !shareConfig.privacy.showPhoneNumber))
   );
+
+  const inboxMatch = loadRecruiterInbox().find(
+    (item) =>
+      item.certificateId === cert.id ||
+      (cert.shareToken &&
+        item.shareToken.toUpperCase() === cert.shareToken.toUpperCase())
+  );
+
+  const privacy: FieldPrivacySettings = shareConfig?.privacy ||
+    inboxMatch?.privacy || {
+      ...DEFAULT_FIELD_PRIVACY,
+      showExactCgpa: !selectiveApplied,
+      showHomeAddress: !shareConfig?.hidePersonalAddress && !selectiveApplied,
+      showPhoneNumber: !shareConfig?.hidePhoneNumber && !selectiveApplied,
+    };
+
+  const preview = getCertificateFilePreview(cert.id);
+  const disclosedProfile = {
+    fullName: privacy.showFullName
+      ? cert.studentName || 'Sharayu Deshmukh'
+      : 'Hidden by Candidate',
+    issuingOrganization: privacy.showIssuingOrganization
+      ? cert.issuerName
+      : 'Hidden by Candidate',
+    degreeTitle: privacy.showDegreeTitle ? cert.title : 'Hidden by Candidate',
+    cgpaOrScore: privacy.showExactCgpa
+      ? cert.cgpaOrGrade || '9.24 CGPA (First Class Distinction)'
+      : 'Eligibility Verified (Exact Score Hidden)',
+    homeAddress: privacy.showHomeAddress
+      ? 'Mangaluru, Karnataka — 575001'
+      : 'Hidden by Candidate',
+    phoneNumber: privacy.showPhoneNumber
+      ? '+91 98450-12345'
+      : 'Hidden by Candidate',
+  };
 
   const auditTrail: AuditTrailEntry[] = [
     {
@@ -523,13 +706,17 @@ function buildReportFromCertificate(
     documentType: cert.documentType,
     fileName: cert.fileName,
     uploadedAt: cert.uploadedAt,
-    studentLabel: selectiveApplied
-      ? 'Verified Candidate (Personal Identity Masked)'
-      : cert.studentName || 'Sharayu Deshmukh',
+    studentLabel: privacy.showFullName
+      ? cert.studentName || 'Sharayu Deshmukh'
+      : 'Hidden by Candidate',
     selectiveDisclosureApplied: selectiveApplied,
     thresholdStatement: selectiveApplied
       ? cert.thresholdSummary || 'Meets Verified Qualification Threshold'
       : undefined,
+    privacy,
+    disclosedProfile,
+    filePreviewDataUrl: preview?.dataUrl || inboxMatch?.filePreviewDataUrl,
+    fileMimeType: preview?.mimeType || inboxMatch?.fileMimeType,
     documentIntegrityStatus: {
       status: !hashMatch
         ? 'SUSPICIOUS_DOCUMENT'
@@ -1050,6 +1237,7 @@ export async function uploadCertificate(
 
     const updated = [newRecord, ...records];
     saveSandboxCertificates(updated);
+    await saveCertificateFilePreview(newId, payload.file);
     return newRecord;
   }
 }
@@ -1062,6 +1250,7 @@ export async function createShareConfig(
     expiresAt: string;
     hidePersonalAddress?: boolean;
     hidePhoneNumber?: boolean;
+    privacy?: FieldPrivacySettings;
     recruiterId?: string;
   }
 ): Promise<SharePermissionConfig> {
@@ -1096,6 +1285,7 @@ export async function createShareConfig(
       expiresAt: created.expiresAt,
       hidePersonalAddress: options.hidePersonalAddress,
       hidePhoneNumber: options.hidePhoneNumber,
+      privacy: options.privacy,
     };
   } catch (err) {
     if (!(err instanceof SandboxFallbackSignal)) {
@@ -1122,6 +1312,7 @@ export async function createShareConfig(
       expiresAt: options.expiresAt,
       hidePersonalAddress: options.hidePersonalAddress,
       hidePhoneNumber: options.hidePhoneNumber,
+      privacy: options.privacy,
     };
 
     const shares = loadSandboxShares();
@@ -1792,6 +1983,7 @@ export async function issueOfficialCertificate(
 
     const updatedRecords = [issuedRecord, ...records];
     saveSandboxCertificates(updatedRecords);
+    await saveCertificateFilePreview(newId, payload.file);
 
     appendIssuerAuditEvent({
       actor: `University Admin (${issuer.name})`,
