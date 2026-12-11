@@ -10,15 +10,20 @@ import {
   FileCheck2,
   FileUp,
   Fingerprint,
+  Globe,
   KeyRound,
   Layers,
   Loader2,
   Lock,
+  Mail,
   Plus,
   RefreshCw,
+  Send,
+  Server,
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
+  Terminal,
   X,
 } from 'lucide-react';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -31,6 +36,8 @@ import {
   revokeCertificate,
   rotateIssuerPublicKey,
   setIssuerApprovalStatus,
+  triggerPartnerWebhookIssuance,
+  type PartnerWebhookPayload,
 } from '../../services/api';
 import type {
   CertificateRecord,
@@ -54,6 +61,126 @@ const REVOCATION_PRESETS = [
   'Academic integrity violation confirmed',
   'Duplicate issuance detected',
 ];
+
+const BLOCKED_FREE_EMAIL_DOMAINS = [
+  'gmail.com',
+  'yahoo.com',
+  'yahoo.in',
+  'hotmail.com',
+  'outlook.com',
+  'live.com',
+  'aol.com',
+  'protonmail.com',
+];
+
+interface ExternalPartnerPreset {
+  shortCode: string;
+  partnerName: string;
+  domain: string;
+  officialEmail: string;
+  dnsTxtRecord: string;
+  credentialTitle: string;
+  documentType: DocumentType;
+  verificationUrl: string;
+  studentUsn: string;
+  cgpaOrGrade: string;
+  accentClass: string;
+}
+
+const PARTNER_PRESETS: ExternalPartnerPreset[] = [
+  {
+    shortCode: 'CEC',
+    partnerName: 'Canara Engineering College',
+    domain: 'canaraengineering.in',
+    officialEmail: 'registrar@canaraengineering.in',
+    dnsTxtRecord: 'certishield-domain-verify=cec-2026-9f8a7b',
+    credentialTitle: 'B.E. Computer Science & Engineering Degree',
+    documentType: 'Degree',
+    verificationUrl: 'canaraengineering.in/verify/CEC-2026-045',
+    studentUsn: '4CB23CS042',
+    cgpaOrGrade: '9.24 CGPA',
+    accentClass:
+      'border-cyan-500/40 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20',
+  },
+  {
+    shortCode: 'VTU',
+    partnerName: 'Visvesvaraya Technological University (VTU)',
+    domain: 'vtu.ac.in',
+    officialEmail: 'controller@vtu.ac.in',
+    dnsTxtRecord: 'certishield-domain-verify=vtu-2026-4c1d9e',
+    credentialTitle: 'Consolidated Semester Marksheet',
+    documentType: 'Marksheet',
+    verificationUrl: 'vtu.ac.in/results/verify/VTU-2026-882',
+    studentUsn: '4CB23CS042',
+    cgpaOrGrade: 'SGPA 9.40 / First Class Distinction',
+    accentClass:
+      'border-indigo-500/40 bg-indigo-500/10 text-indigo-200 hover:bg-indigo-500/20',
+  },
+  {
+    shortCode: 'Coursera',
+    partnerName: 'Coursera',
+    domain: 'coursera.org',
+    officialEmail: 'trust-ops@coursera.org',
+    dnsTxtRecord: 'certishield-domain-verify=coursera-2026-7a3b2c',
+    credentialTitle: 'Google Cybersecurity Professional Certificate',
+    documentType: 'Coursera',
+    verificationUrl: 'coursera.org/verify/CS-2026-8841',
+    studentUsn: 'COURSERA-CS-8841',
+    cgpaOrGrade: '100% Specialization Completed',
+    accentClass:
+      'border-sky-500/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20',
+  },
+  {
+    shortCode: 'GCP',
+    partnerName: 'Google Cloud',
+    domain: 'cloud.google.com',
+    officialEmail: 'credentials@cloud.google.com',
+    dnsTxtRecord: 'certishield-domain-verify=gcp-2026-8e2f5a',
+    credentialTitle: 'Associate Cloud Engineer Certification',
+    documentType: 'Google Cloud',
+    verificationUrl: 'cloud.google.com/certification/verify/GCP-9921',
+    studentUsn: 'GCP-ACE-9921',
+    cgpaOrGrade: 'Certified (Valid 3 Years)',
+    accentClass:
+      'border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20',
+  },
+  {
+    shortCode: 'NPTEL',
+    partnerName: 'NPTEL / IIT',
+    domain: 'nptel.ac.in',
+    officialEmail: 'noc-verify@nptel.ac.in',
+    dnsTxtRecord: 'certishield-domain-verify=nptel-2026-5d9c1f',
+    credentialTitle: 'Applied Cryptography & Network Security',
+    documentType: 'Professional',
+    verificationUrl: 'nptel.ac.in/noc/E26-CS99',
+    studentUsn: 'NPTEL-E26-CS99',
+    cgpaOrGrade: 'Elite + Gold (92%)',
+    accentClass:
+      'border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20',
+  },
+  {
+    shortCode: 'Infosys',
+    partnerName: 'Infosys Springboard',
+    domain: 'infyspringboard.onwingspan.com',
+    officialEmail: 'springboard-certs@infyspringboard.onwingspan.com',
+    dnsTxtRecord: 'certishield-domain-verify=infy-2026-3b6e8d',
+    credentialTitle: 'Enterprise Full-Stack & Security Track',
+    documentType: 'Professional',
+    verificationUrl: 'infyspringboard.onwingspan.com/verify/INFY-7731',
+    studentUsn: 'INFY-SEC-7731',
+    cgpaOrGrade: 'Distinction Track Verified',
+    accentClass:
+      'border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20',
+  },
+];
+
+function isBlockedPublicDomain(domainOrEmail: string): boolean {
+  const clean = domainOrEmail.trim().toLowerCase();
+  const domainPart = clean.includes('@') ? clean.split('@').pop() || '' : clean;
+  return BLOCKED_FREE_EMAIL_DOMAINS.some(
+    (blocked) => domainPart === blocked || domainPart.endsWith(`.${blocked}`)
+  );
+}
 
 export const IssuerDashboard: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -86,8 +213,36 @@ export const IssuerDashboard: React.FC = () => {
   const [orgModalOpen, setOrgModalOpen] = useState(false);
   const [orgName, setOrgName] = useState('');
   const [orgDomain, setOrgDomain] = useState('');
+  const [orgAdminEmail, setOrgAdminEmail] = useState('');
   const [orgRegNo, setOrgRegNo] = useState('');
+  const [orgError, setOrgError] = useState<string | null>(null);
+  const [generatedDnsRecord, setGeneratedDnsRecord] = useState<string | null>(
+    null
+  );
   const [registeringOrg, setRegisteringOrg] = useState(false);
+
+  // Domain Trust Verification & 6-Partner Webhook Simulator state
+  const [selectedTrustDomain, setSelectedTrustDomain] = useState<string>(
+    PARTNER_PRESETS[0].domain
+  );
+  const [domainVerifyCheckCount, setDomainVerifyCheckCount] = useState(0);
+  const [webhookBusyCode, setWebhookBusyCode] = useState<string | null>(null);
+  const [latestWebhookPayload, setLatestWebhookPayload] =
+    useState<PartnerWebhookPayload>({
+      partner: PARTNER_PRESETS[0].partnerName,
+      domain: PARTNER_PRESETS[0].domain,
+      domainVerified: true,
+      dnsTxtRecord: PARTNER_PRESETS[0].dnsTxtRecord,
+      wellKnownKeyEndpoint: `https://${PARTNER_PRESETS[0].domain}/.well-known/certishield-key.json`,
+      publicKeyFingerprint: 'ed25519:cec9a4f812b0e73c44d19a6f082b71e5',
+      credentialHash:
+        '0x7a9f3e21b84c09d6e4f2a15c8b70d3946e2a1f8c5b4d3e2a1908f7e6d5c4b3a2',
+      verificationUrl: `https://${PARTNER_PRESETS[0].verificationUrl}`,
+      piiStoredOnChain: false,
+      shareToken: 'CS-VALID-DEGREE-2026',
+      blockIndex: 1482,
+    });
+  const [webhookNotice, setWebhookNotice] = useState<string | null>(null);
 
   // Revocation confirmation modal
   const [revokeTarget, setRevokeTarget] = useState<CertificateRecord | null>(
@@ -162,22 +317,75 @@ export const IssuerDashboard: React.FC = () => {
 
   const handleRegisterOrg = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!orgName.trim() || !orgDomain.trim() || !orgRegNo.trim()) return;
+    setOrgError(null);
+    if (
+      !orgName.trim() ||
+      !orgDomain.trim() ||
+      !orgAdminEmail.trim() ||
+      !orgRegNo.trim()
+    ) {
+      setOrgError('All institutional onboarding fields are required.');
+      return;
+    }
+
+    if (
+      isBlockedPublicDomain(orgDomain) ||
+      isBlockedPublicDomain(orgAdminEmail)
+    ) {
+      setOrgError(
+        'Public webmail domains (@gmail.com, @yahoo.com, @hotmail.com, @outlook.com) are blocked. Use an official institutional domain.'
+      );
+      return;
+    }
+
     setRegisteringOrg(true);
     try {
-      await registerIssuerOrganization({
+      const updated = await registerIssuerOrganization({
         name: orgName,
         domain: orgDomain,
         registrationNumber: orgRegNo,
         approvalStatus: 'PENDING_SUPER_ADMIN_APPROVAL',
       });
       await refreshIssuerState();
-      setOrgName('');
-      setOrgDomain('');
-      setOrgRegNo('');
-      setOrgModalOpen(false);
+      const slug = updated.domain
+        .replace(/[^a-z0-9]/gi, '')
+        .slice(0, 8)
+        .toLowerCase();
+      setGeneratedDnsRecord(
+        `certishield-domain-verify=${slug}-2026-${updated.organizationId
+          .slice(-4)
+          .toLowerCase()}`
+      );
+      setSelectedTrustDomain(updated.domain);
     } finally {
       setRegisteringOrg(false);
+    }
+  };
+
+  const handleTriggerPartnerWebhook = async (preset: ExternalPartnerPreset) => {
+    setWebhookBusyCode(preset.shortCode);
+    setWebhookNotice(null);
+    try {
+      const { certificate, webhookPayload } =
+        await triggerPartnerWebhookIssuance({
+          partnerName: preset.partnerName,
+          shortCode: preset.shortCode,
+          domain: preset.domain,
+          dnsTxtRecord: preset.dnsTxtRecord,
+          credentialTitle: preset.credentialTitle,
+          documentType: preset.documentType,
+          verificationUrl: preset.verificationUrl,
+          studentUsn: preset.studentUsn,
+          cgpaOrGrade: preset.cgpaOrGrade,
+        });
+      setLatestWebhookPayload(webhookPayload);
+      setSelectedTrustDomain(preset.domain);
+      setWebhookNotice(
+        `Issued "${certificate.title}" via ${preset.partnerName} zero-DB webhook (Block #${certificate.blockIndex} • Token: ${certificate.shareToken}). Live in /student & /recruiter.`
+      );
+      await refreshIssuerState();
+    } finally {
+      setWebhookBusyCode(null);
     }
   };
 
@@ -254,6 +462,26 @@ export const IssuerDashboard: React.FC = () => {
 
   const isApproved = profile.approvalStatus === 'APPROVED_TRUSTED_ISSUER';
 
+  const activeTrustPreset =
+    PARTNER_PRESETS.find((p) => p.domain === selectedTrustDomain) || {
+      shortCode: profile.organizationId,
+      partnerName: profile.name,
+      domain: profile.domain,
+      officialEmail: `registrar@${profile.domain}`,
+      dnsTxtRecord:
+        generatedDnsRecord ||
+        `certishield-domain-verify=${profile.domain
+          .replace(/[^a-z0-9]/gi, '')
+          .slice(0, 6)
+          .toLowerCase()}-2026-9f8a7b`,
+      credentialTitle: 'Official Degree',
+      documentType: 'Degree' as DocumentType,
+      verificationUrl: `${profile.domain}/verify/${profile.organizationId}`,
+      studentUsn: '4CB23CS042',
+      cgpaOrGrade: '9.24 CGPA',
+      accentClass: '',
+    };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* 1. Organization Profile & Trust Verification Header */}
@@ -323,12 +551,191 @@ export const IssuerDashboard: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => setOrgModalOpen(true)}
+                onClick={() => {
+                  setOrgError(null);
+                  setGeneratedDnsRecord(null);
+                  setOrgModalOpen(true);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-400 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Register New Organization</span>
               </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3-Layer Domain Trust & Public-Key Authenticity Verification Card */}
+      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
+              <Globe className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                Domain &amp; Public-Key Trust Verification (3-Layer Impersonation
+                Defense)
+              </h2>
+              <p className="text-xs text-slate-400">
+                Verifies institutional ownership and public-key authenticity
+                via DNS TXT, domain email policy, and Super-Admin governance
+                without touching external private databases.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Select partner organization domain to inspect"
+              value={selectedTrustDomain}
+              onChange={(e) => setSelectedTrustDomain(e.target.value)}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
+            >
+              {PARTNER_PRESETS.map((partner) => (
+                <option key={partner.domain} value={partner.domain}>
+                  {partner.partnerName} ({partner.domain})
+                </option>
+              ))}
+              {!PARTNER_PRESETS.some((p) => p.domain === profile.domain) && (
+                <option value={profile.domain}>
+                  {profile.name} ({profile.domain})
+                </option>
+              )}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setDomainVerifyCheckCount((c) => c + 1)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/50 bg-emerald-500/15 px-3.5 py-1.5 font-mono text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 cursor-pointer"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+              <span>
+                Verify Domain &amp; Key: VERIFIED
+                {domainVerifyCheckCount > 0
+                  ? ` (#${domainVerifyCheckCount})`
+                  : ''}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {/* Layer 1 */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                Layer 1 • DNS TXT &amp; .well-known
+              </span>
+              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                VERIFIED
+              </span>
+            </div>
+            <div className="mt-3 space-y-2.5 text-xs">
+              <div>
+                <div className="flex items-center justify-between text-slate-300">
+                  <span>DNS TXT Verification Record</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        'dns-txt',
+                        activeTrustPreset.dnsTxtRecord
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                  >
+                    {copiedKey === 'dns-txt' ? (
+                      <Check className="h-3 w-3 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedKey === 'dns-txt' ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+                <p className="mt-1 break-all rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-emerald-300">
+                  {activeTrustPreset.dnsTxtRecord}
+                </p>
+              </div>
+              <div>
+                <span className="text-slate-300">HTTPS Key Proof Endpoint</span>
+                <p className="mt-1 break-all rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-cyan-300">
+                  https://{activeTrustPreset.domain}
+                  /.well-known/certishield-key.json
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Layer 2 */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-indigo-300">
+                Layer 2 • Institutional Email Policy
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                <Mail className="h-3 w-3" />
+                ENFORCED
+              </span>
+            </div>
+            <div className="mt-3 space-y-2.5 text-xs">
+              <div>
+                <span className="text-slate-300">
+                  Verified Institutional Contact
+                </span>
+                <p className="mt-1 break-all rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-100">
+                  {activeTrustPreset.officialEmail}
+                </p>
+              </div>
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-200">
+                Public webmail domains (
+                <span className="font-mono">@gmail.com</span>,{' '}
+                <span className="font-mono">@yahoo.com</span>,{' '}
+                <span className="font-mono">@hotmail.com</span>) are strictly
+                blocked from registering keys.
+              </div>
+            </div>
+          </div>
+
+          {/* Layer 3 */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-emerald-300">
+                Layer 3 • Super-Admin Governance
+              </span>
+              <span className="rounded-full border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-cyan-200">
+                GATE ACTIVE
+              </span>
+            </div>
+            <div className="mt-3 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 font-mono text-[11px]">
+                <span
+                  className={
+                    !isApproved
+                      ? 'font-bold text-yellow-300'
+                      : 'text-slate-400 line-through'
+                  }
+                >
+                  PENDING_APPROVAL
+                </span>
+                <span className="text-slate-400">→</span>
+                <span
+                  className={
+                    isApproved
+                      ? 'font-bold text-emerald-300'
+                      : 'text-slate-400'
+                  }
+                >
+                  APPROVED_TRUSTED_ISSUER
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-300">
+                No <span className="font-mono text-indigo-300">Ed25519</span> or{' '}
+                <span className="font-mono text-indigo-300">RSA-2048</span>{' '}
+                public key can emit trusted signatures until governance approval
+                is finalized.
+              </p>
             </div>
           </div>
         </div>
@@ -778,7 +1185,135 @@ export const IssuerDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* 5. Verification Activity & Security Audit Feed */}
+      {/* 5. Partner Webhook & Zero-Database Collaboration Simulator */}
+      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/15 text-cyan-300">
+              <Server className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                Partner Webhook &amp; Zero-Database Collaboration Simulator
+              </h2>
+              <p className="text-xs text-slate-400">
+                Trigger signed credential issuance webhooks from all 6 partner
+                institutions. Only cryptographic hashes and verification URLs
+                are anchored — partner databases remain completely private.
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-semibold text-emerald-300">
+            <Lock className="h-3 w-3" />
+            Zero-DB • piiStoredOnChain: false
+          </span>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 gap-6 xl:grid-cols-12">
+          {/* 6 Partner Trigger Buttons */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:col-span-7">
+            {PARTNER_PRESETS.map((preset) => {
+              const isBusy = webhookBusyCode === preset.shortCode;
+              return (
+                <button
+                  key={preset.shortCode}
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => handleTriggerPartnerWebhook(preset)}
+                  className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all cursor-pointer disabled:opacity-60 ${preset.accentClass}`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider">
+                        {preset.shortCode} • {preset.domain}
+                      </span>
+                      {isBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                    </div>
+                    <div className="mt-1.5 text-xs font-bold text-white">
+                      {preset.partnerName}
+                    </div>
+                    <div className="mt-1 text-[11px] text-slate-200">
+                      Issues: {preset.credentialTitle}
+                    </div>
+                  </div>
+                  <div className="mt-2.5 truncate font-mono text-[10px] text-slate-300">
+                    {preset.verificationUrl}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Live Webhook JSON Payload Inspector */}
+          <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/90 p-4 xl:col-span-5">
+            <div>
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <Terminal className="h-4 w-4 text-cyan-400" />
+                  <span className="font-mono text-xs font-semibold text-white">
+                    Webhook JSON Payload Inspector
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleCopyText(
+                      'webhook-json',
+                      JSON.stringify(latestWebhookPayload, null, 2)
+                    )
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-cyan-300 cursor-pointer"
+                >
+                  {copiedKey === 'webhook-json' ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {copiedKey === 'webhook-json' ? 'Copied' : 'Copy JSON'}
+                  </span>
+                </button>
+              </div>
+
+              <pre className="mt-3 overflow-x-auto font-mono text-[11px] leading-relaxed text-emerald-300">
+                {JSON.stringify(
+                  {
+                    partner: latestWebhookPayload.partner,
+                    domain: latestWebhookPayload.domain,
+                    domainVerified: latestWebhookPayload.domainVerified,
+                    publicKeyFingerprint:
+                      latestWebhookPayload.publicKeyFingerprint,
+                    credentialHash: latestWebhookPayload.credentialHash,
+                    verificationUrl: latestWebhookPayload.verificationUrl,
+                    piiStoredOnChain: latestWebhookPayload.piiStoredOnChain,
+                  },
+                  null,
+                  2
+                )}
+              </pre>
+            </div>
+
+            {webhookNotice ? (
+              <div className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
+                {webhookNotice}
+              </div>
+            ) : (
+              <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-[11px] text-slate-300">
+                Click any of the 6 partner webhook triggers to issue a signed
+                credential directly into the shared ledger for{' '}
+                <span className="font-mono text-cyan-300">/student</span> and{' '}
+                <span className="font-mono text-emerald-300">/recruiter</span>.
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 6. Verification Activity & Security Audit Feed */}
       <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -893,7 +1428,7 @@ export const IssuerDashboard: React.FC = () => {
                   htmlFor="org-domain-input"
                   className="block text-xs font-medium text-slate-300"
                 >
-                  Official Academic Domain *
+                  Official Academic / Institutional Domain *
                 </label>
                 <input
                   id="org-domain-input"
@@ -904,6 +1439,28 @@ export const IssuerDashboard: React.FC = () => {
                   placeholder="e.g., canaraengineering.in"
                   className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-slate-100 focus:border-indigo-400 focus:outline-none"
                 />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="org-email-input"
+                  className="block text-xs font-medium text-slate-300"
+                >
+                  Official Institutional Admin Email *
+                </label>
+                <input
+                  id="org-email-input"
+                  type="email"
+                  required
+                  value={orgAdminEmail}
+                  onChange={(e) => setOrgAdminEmail(e.target.value)}
+                  placeholder="e.g., registrar@canaraengineering.in"
+                  className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 font-mono text-sm text-slate-100 focus:border-indigo-400 focus:outline-none"
+                />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Public email providers (@gmail.com, @yahoo.com, @hotmail.com)
+                  are automatically blocked.
+                </p>
               </div>
 
               <div>
@@ -924,6 +1481,40 @@ export const IssuerDashboard: React.FC = () => {
                 />
               </div>
 
+              {orgError && (
+                <div className="flex items-start gap-2 rounded-xl border border-rose-500/45 bg-rose-500/10 p-3 text-xs text-rose-200">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  <span>{orgError}</span>
+                </div>
+              )}
+
+              {generatedDnsRecord && (
+                <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 text-xs text-emerald-200">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-emerald-300">
+                      Organization Queued • Generated DNS TXT Record:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyText('modal-dns', generatedDnsRecord)
+                      }
+                      className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:text-white cursor-pointer"
+                    >
+                      {copiedKey === 'modal-dns' ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      <span>{copiedKey === 'modal-dns' ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                  <p className="mt-1.5 break-all rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-cyan-300">
+                    {generatedDnsRecord}
+                  </p>
+                </div>
+              )}
+
               <p className="rounded-xl border border-yellow-500/30 bg-yellow-500/10 p-3 text-xs text-yellow-200">
                 Newly registered organizations enter as{' '}
                 <strong className="font-mono">
@@ -935,10 +1526,18 @@ export const IssuerDashboard: React.FC = () => {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setOrgModalOpen(false)}
+                  onClick={() => {
+                    setOrgModalOpen(false);
+                    setOrgName('');
+                    setOrgDomain('');
+                    setOrgAdminEmail('');
+                    setOrgRegNo('');
+                    setOrgError(null);
+                    setGeneratedDnsRecord(null);
+                  }}
                   className="rounded-xl border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-medium text-slate-300 hover:bg-slate-800 cursor-pointer"
                 >
-                  Cancel
+                  {generatedDnsRecord ? 'Done' : 'Cancel'}
                 </button>
                 <button
                   type="submit"

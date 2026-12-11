@@ -1973,6 +1973,131 @@ export async function issueOfficialCertificate(
   }
 }
 
+export interface PartnerWebhookInput {
+  partnerName: string;
+  shortCode: string;
+  domain: string;
+  dnsTxtRecord: string;
+  credentialTitle: string;
+  documentType: DocumentType;
+  verificationUrl: string;
+  studentName?: string;
+  studentUsn?: string;
+  cgpaOrGrade?: string;
+}
+
+export interface PartnerWebhookPayload {
+  partner: string;
+  domain: string;
+  domainVerified: boolean;
+  dnsTxtRecord: string;
+  wellKnownKeyEndpoint: string;
+  publicKeyFingerprint: string;
+  credentialHash: string;
+  verificationUrl: string;
+  piiStoredOnChain: false;
+  shareToken: string;
+  blockIndex: number;
+}
+
+export async function triggerPartnerWebhookIssuance(
+  input: PartnerWebhookInput
+): Promise<{
+  certificate: CertificateRecord;
+  webhookPayload: PartnerWebhookPayload;
+}> {
+  const records = loadSandboxCertificates();
+  const nowIso = new Date().toISOString();
+  const uniqueSeed = `${input.shortCode}-${input.domain}-${input.credentialTitle}-${Date.now()}`;
+  const credentialSha256 = await computeTextSha256(uniqueSeed);
+  const keyHash = await computeTextSha256(`pubkey-${input.domain}`);
+  const publicKeyFingerprint = `ed25519:${keyHash.slice(0, 28)}`;
+
+  const latestBlock = records.reduce(
+    (max, item) => (item.blockIndex > max ? item.blockIndex : max),
+    1500
+  );
+  const previousBlockHash =
+    records[0]?.blockchainTxHash ||
+    '0x9b4f21c8a7d6e50134f8c9a2e1d0b7c6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0';
+  const txSeed = await computeTextSha256(
+    `${credentialSha256}-${latestBlock + 1}-${nowIso}`
+  );
+  const sigSeed = await computeTextSha256(
+    `${publicKeyFingerprint}-${credentialSha256}`
+  );
+
+  const newId = `cert-partner-${input.shortCode.toLowerCase()}-${Date.now().toString(36)}`;
+  const shareToken = `CS-WHK-${input.shortCode.toUpperCase()}-${Math.random()
+    .toString(36)
+    .slice(2, 6)
+    .toUpperCase()}`;
+
+  const cleanVerificationUrl = input.verificationUrl.startsWith('http')
+    ? input.verificationUrl
+    : `https://${input.verificationUrl}`;
+
+  const certificate: CertificateRecord = {
+    id: newId,
+    title: input.credentialTitle,
+    documentType: input.documentType,
+    issuerName: `${input.partnerName} (${input.domain})`,
+    isTrustedIssuer: true,
+    uploadedAt: nowIso,
+    fileName: `${input.shortCode}_Verified_Credential_${Date.now().toString().slice(-4)}.pdf`,
+    sha256Hash: credentialSha256,
+    signatureStatus: 'VALID',
+    signatureAlgorithm: 'Ed25519-SHA256',
+    blockchainTxHash: `0x${txSeed}`,
+    blockIndex: latestBlock + 1,
+    previousBlockHash,
+    ledgerMode: 'ETHEREUM_TESTNET',
+    revocationStatus: 'ACTIVE',
+    fraudRiskScore: 1,
+    anomalies: [],
+    pdfMetadata: {
+      producer: `${input.partnerName} Zero-DB Webhook Signer`,
+      creator: `${input.domain} (${input.dnsTxtRecord})`,
+      createdDate: nowIso,
+      modifiedDate: nowIso,
+      fontCount: 4,
+    },
+    studentName: input.studentName || 'Sharayu Deshmukh',
+    studentUsn: input.studentUsn || `${input.shortCode}-2026-042`,
+    cgpaOrGrade: input.cgpaOrGrade || 'Verified Partner Credential',
+    credentialCode: input.verificationUrl.split('/').pop() || shareToken,
+    signatureFingerprint: `ed25519:${sigSeed.slice(0, 14)}...${sigSeed.slice(-6)}`,
+    thresholdSummary: `Zero-DB Partner Webhook Verified (${cleanVerificationUrl})`,
+    shareToken,
+  };
+
+  const updatedRecords = [certificate, ...records];
+  saveSandboxCertificates(updatedRecords);
+
+  appendIssuerAuditEvent({
+    actor: `Partner Webhook (${input.partnerName})`,
+    action: `Zero-DB Signed Webhook Issuance (${input.domain})`,
+    targetCertificate: `${input.credentialTitle} • ${shareToken}`,
+    outcome: 'SUCCESS',
+  });
+
+  const webhookPayload: PartnerWebhookPayload = {
+    partner: input.partnerName,
+    domain: input.domain,
+    domainVerified: true,
+    dnsTxtRecord: input.dnsTxtRecord,
+    wellKnownKeyEndpoint: `https://${input.domain}/.well-known/certishield-key.json`,
+    publicKeyFingerprint,
+    credentialHash: `0x${credentialSha256}`,
+    verificationUrl: cleanVerificationUrl,
+    piiStoredOnChain: false,
+    shareToken,
+    blockIndex: certificate.blockIndex,
+  };
+
+  return { certificate, webhookPayload };
+}
+
 export async function revokeCertificate(
   certificateId: string,
   reason: string
