@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { supabase } from '../config/supabase.js';
-import { env } from '../config/env.js';
+
+type ShareRpcArgs = { p_id: string; p_certificate_id: string; p_owner_id: string; p_shared_with: string; p_expires_at: string };
+type ShareRpcCaller = (name: 'grant_certificate_share', args: ShareRpcArgs) => Promise<{ data: unknown; error: { message: string } | null }>;
 
 export interface CertificateShare {
   id: string; certificateId: string; ownerId: string; recruiterId: string;
@@ -25,16 +27,22 @@ export class MemoryShareRepository implements ShareRepository {
 }
 
 export class SupabaseShareRepository implements ShareRepository {
+  constructor(private readonly rpcCaller?: ShareRpcCaller) {}
   private required() { if (!supabase) throw new Error('Supabase is not configured'); return supabase; }
   private map(r: any): CertificateShare { return { id: r.id, certificateId: r.certificate_id, ownerId: r.owner_id, recruiterId: r.shared_with, createdAt: r.created_at, expiresAt: r.expires_at, ...(r.revoked_at ? { revokedAt: r.revoked_at } : {}) }; }
   async grant(input: Omit<CertificateShare, 'id'|'createdAt'|'revokedAt'>) {
-    if (env.NODE_ENV === 'production') {
-      const { data, error } = await this.required().rpc('grant_certificate_share', { p_id: randomUUID(), p_certificate_id: input.certificateId, p_owner_id: input.ownerId, p_shared_with: input.recruiterId, p_expires_at: input.expiresAt });
-      if (error) throw new Error(`Certificate share grant failed: ${error.message}`);
-      return this.map(Array.isArray(data) ? data[0] : data);
-    }
-    const { data, error } = await this.required().from('certificate_shares').insert({ id: randomUUID(), certificate_id: input.certificateId, owner_id: input.ownerId, shared_with: input.recruiterId, expires_at: input.expiresAt }).select('*').single();
-    if (error || !data) throw new Error('Certificate share grant failed'); return this.map(data);
+    const rpc: ShareRpcCaller = this.rpcCaller ?? (async (name, args) => {
+      const { data, error } = await this.required().rpc(name, args);
+      return { data, error };
+    });
+    const { data, error } = await rpc('grant_certificate_share', {
+      p_id: randomUUID(), p_certificate_id: input.certificateId, p_owner_id: input.ownerId,
+      p_shared_with: input.recruiterId, p_expires_at: input.expiresAt
+    });
+    if (error) throw new Error(`Certificate share grant failed: ${error.message}`);
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) throw new Error('Certificate share grant failed: RPC returned no share');
+    return this.map(row);
   }
   async getActive(certificateId: string, recruiterId: string, now = new Date()) {
     const { data, error } = await this.required().from('certificate_shares').select('*').eq('certificate_id', certificateId).eq('shared_with', recruiterId).is('revoked_at', null).gt('expires_at', now.toISOString()).order('created_at', { ascending: false }).limit(1).maybeSingle();

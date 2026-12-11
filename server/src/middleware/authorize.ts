@@ -16,6 +16,7 @@ export async function certificateAccessAllowed(req: Request, user: NonNullable<R
 }
 
 export const authorizeRole = (...allowed: Role[]) => (req: Request, res: Response, next: NextFunction) => req.user && allowed.includes(req.user.role) ? next() : res.status(req.user ? 403 : 401).json({ error: 'Insufficient permissions' });
+export const authorizeIssuerProfile = authorizeRole('ISSUER', 'SUPER_ADMIN');
 const routeId = (req: Request) => typeof req.params.id === 'string' ? req.params.id : '';
 export async function authorizeCertificateOwnership(req: Request, res: Response, next: NextFunction) {
   try { const record = await certificateRepository.get(routeId(req)); if (!record) return res.status(404).json({ error: 'Certificate not found' }); if (!req.user || !await certificateAccessAllowed(req, req.user, record)) return res.status(403).json({ error: 'Certificate access denied' }); res.locals.certificate = record; next(); }

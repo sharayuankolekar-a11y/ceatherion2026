@@ -18,7 +18,7 @@ All IDs should be UUIDs unless an existing auth UUID is the primary key. Use `ti
 | `signature_records` | `id uuid PK`, `certificate_id uuid FK`, `issuer_key_id text FK -> issuer_keys.id`, `signature text`, `signed_payload jsonb`, `signed_payload_hash char(64)`, `created_at timestamptz` |
 | `certificate_shares` | `id uuid PK`, `certificate_id uuid FK`, `owner_id uuid FK`, `shared_with uuid FK -> profiles.id`, `created_at timestamptz`, `expires_at timestamptz NOT NULL`, `revoked_at timestamptz nullable`; unique active share per pair |
 | `verification_records` | `id uuid PK`, `certificate_id uuid FK nullable`, `actor_id uuid FK nullable`, `result jsonb`, `created_at timestamptz` |
-| `blockchain_records` | `id uuid PK` (block ID), `block_index bigint UNIQUE`, `transaction_id text UNIQUE` (`GENESIS` or UUID), `certificate_id uuid FK nullable` (null only for genesis), `fingerprint char(64)`, `issuer_id uuid nullable`, `event_type text`, `timestamp timestamptz`, `previous_hash char(64)`, `block_hash char(64)`; each row is both the ledger block and its transaction record |
+| `blockchain_records` | `id uuid PK` (block ID), `block_index bigint UNIQUE`, `transaction_id text UNIQUE` (`GENESIS` or UUID), `certificate_id uuid FK nullable` (null only for genesis), `fingerprint char(64)`, `issuer_id uuid nullable` (null for `GENESIS`; optional for `CERTIFICATE_REGISTERED` and `CERTIFICATE_VERIFIED`; required for issuer lifecycle events), `event_type text`, `timestamp timestamptz`, `previous_hash char(64)`, `block_hash char(64)`; each row is both the ledger block and its transaction record |
 | `certificate_revocations` | `id uuid PK`, `certificate_id uuid FK`, `issuer_id uuid FK -> organizations.id`, `reason text nullable`, `revoked_at timestamptz`, `created_by uuid FK -> profiles.id` |
 | `audit_logs` | `id uuid PK`, `actor_id uuid nullable FK -> profiles.id`, `action text`, `target_id text nullable`, `timestamp timestamptz`, `outcome text`, `metadata jsonb`; insert-only for app roles |
 
@@ -57,5 +57,10 @@ Before setting `LEDGER_MODE=supabase`, Shravya must provide `append_ledger_block
 4. Otherwise require `block_index = current_index + 1` and `previous_hash = current_block_hash`; raise an error containing `ledger head changed` when the caller built against a stale head so the backend can safely retry.
 5. Insert the passed block ID, transaction ID, certificate ID, fingerprint, issuer, event type, timestamp, previous hash, and calculated block hash in one insert. Unique constraints must reject duplicate block and transaction IDs.
 6. Be `SECURITY DEFINER` only if required, set a fixed safe `search_path`, revoke execute from `PUBLIC`/client roles, and grant execute only to the backend service role.
+
+#### Ledger `issuer_id` nullability by `event_type`
+- `GENESIS`: `certificate_id` and `issuer_id` must both be `NULL`.
+- `CERTIFICATE_REGISTERED` and `CERTIFICATE_VERIFIED`: `certificate_id` must be non-null; `issuer_id` may be `NULL` (when a student uploads an unsigned PDF via `POST /api/certificates/upload`, or when `POST /api/verification/:id` verifies an unsigned/untrusted certificate) or non-null if issuer-attributed.
+- `SIGNATURE_VERIFIED`, `CERTIFICATE_REVOKED`, and `CERTIFICATE_REISSUED`: `certificate_id` and `issuer_id` must both be non-null (`issuer_id` references `organizations.id`).
 
 The backend computes SHA-256 from deterministic canonical serialization, checks the entire chain before appending, and verifies the inserted row appears in the chain. The RPC is not deployed or live-tested by this backend task. Configure `LEDGER_MODE=supabase` only after the schema and RPC are applied and concurrency/integrity checks pass against the project Supabase instance.

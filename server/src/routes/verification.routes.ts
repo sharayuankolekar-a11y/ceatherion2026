@@ -12,6 +12,7 @@ import { documentContentIndex } from '../repositories/documentContent.js';
 import { certificateRepository } from '../repositories/certificates.js';
 import { createAuditLog } from '../services/audit/audit.js';
 import { retrieveCertificate } from '../services/storage/storage.js';
+import { verificationRecordRepository } from '../repositories/verificationRecords.js';
 
 export const verificationRouter = Router(); verificationRouter.use(authenticateUser);
 const signedRecord = (c: { id: string; sha256: string; issuerId?: string; ownerId: string; createdAt: string; metadata?: Record<string, unknown> }) => ({ id: c.id, sha256: c.sha256, issuerId: c.issuerId ?? null, ownerId: c.ownerId, createdAt: c.createdAt, metadata: c.metadata ?? {} });
@@ -28,9 +29,14 @@ verificationRouter.post('/:id', authorizeCertificateSharing, pdfUpload.single('f
     const trust = await signatureStatus(c); const file = req.file?.buffer ?? await retrieveCertificate(c.storageKey); const fraud = await generateFraudAnalysisReport(file, { certificateId: c.id, allowExternalAi: req.body?.allowExternalAi === true || req.body?.allowExternalAi === 'true', duplicateContentIndex: documentContentIndex });
     if (check.match) await ledgerRepository.add({ certificateId: c.id, fingerprint: check.actualHash, ...(trust.issuer === 'ISSUER_TRUSTED' ? { issuerRef: c.issuerId } : {}), eventType: 'CERTIFICATE_VERIFIED' });
     const ledger = await ledgerRepository.verify();
-    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_VERIFICATION', targetId: c.id, outcome: check.match ? 'SUCCESS' : 'FAILURE', metadata: { actualHash: check.actualHash, integrity: check.match } });
     const ledgerStatus = ledger.valid ? 'LEDGER_VALID' : 'LEDGER_INVALID';
     const reviewRequired = !check.match || trust.signature !== 'SIGNATURE_VALID' || !ledger.valid || c.status === 'REVOKED' || fraud.manualReviewRecommended;
+    await verificationRecordRepository.record({
+      certificateId: c.id,
+      actorId: req.user!.id,
+      result: { integrity: check.match ? 'VERIFIED' : 'FAILED', actualHash: check.actualHash, ...trust, ledger: ledgerStatus, revocation: c.status, reviewRequired }
+    });
+    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_VERIFICATION', targetId: c.id, outcome: check.match ? 'SUCCESS' : 'FAILURE', metadata: { actualHash: check.actualHash, integrity: check.match } });
     return res.json({ certificateId: c.id, fingerprint: { registered: c.sha256, submitted: check.actualHash, status: check.match ? 'INTEGRITY_VERIFIED' : 'INTEGRITY_FAILED' }, ...trust, ledger: ledgerStatus, revocation: c.status === 'REVOKED' ? 'REVOKED' : 'NOT_REVOKED', fraud, reviewRequired, status: c.status === 'REVOKED' ? 'REVIEW_REQUIRED' : undefined });
   } catch (e) { next(e); } });
-verificationRouter.get('/:id/report', authorizeCertificateSharing, async (_req, res, next) => { try { const c = res.locals.certificate; const document = await retrieveCertificate(c.storageKey); const integrity = verifyDocumentIntegrity(c.sha256, document); const trust = await signatureStatus(c); const ledger = await ledgerRepository.verify(); const fraud = await generateFraudAnalysisReport(document, { certificateId: c.id, duplicateContentIndex: documentContentIndex }); const reviewRequired = !integrity.match || trust.signature !== 'SIGNATURE_VALID' || !ledger.valid || c.status === 'REVOKED' || fraud.manualReviewRecommended; res.json({ certificateId: c.id, fingerprint: { registered: c.sha256, submitted: integrity.actualHash, status: integrity.match ? 'INTEGRITY_VERIFIED' : 'INTEGRITY_FAILED' }, ...trust, ledger, fraud, reviewRequired, revocation: c.status, audit: 'See /api/audit/logs (authorized)' }); } catch (e) { next(e); } });
+verificationRouter.get('/:id/report', authorizeCertificateSharing, async (req, res, next) => { try { const c = res.locals.certificate; const document = await retrieveCertificate(c.storageKey); const integrity = verifyDocumentIntegrity(c.sha256, document); const trust = await signatureStatus(c); const ledger = await ledgerRepository.verify(); const fraud = await generateFraudAnalysisReport(document, { certificateId: c.id, duplicateContentIndex: documentContentIndex }); const reviewRequired = !integrity.match || trust.signature !== 'SIGNATURE_VALID' || !ledger.valid || c.status === 'REVOKED' || fraud.manualReviewRecommended; await verificationRecordRepository.record({ certificateId: c.id, actorId: req.user!.id, result: { integrity: integrity.match ? 'VERIFIED' : 'FAILED', actualHash: integrity.actualHash, ...trust, ledgerValid: ledger.valid, revocation: c.status, reviewRequired } }); res.json({ certificateId: c.id, fingerprint: { registered: c.sha256, submitted: integrity.actualHash, status: integrity.match ? 'INTEGRITY_VERIFIED' : 'INTEGRITY_FAILED' }, ...trust, ledger, fraud, reviewRequired, revocation: c.status, audit: 'See /api/audit/logs (authorized)' }); } catch (e) { next(e); } });

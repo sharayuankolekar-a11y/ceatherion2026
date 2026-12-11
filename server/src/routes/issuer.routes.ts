@@ -9,11 +9,13 @@ import { certificateRepository } from '../repositories/certificates.js';
 import { createAuditLog } from '../services/audit/audit.js';
 import { ledgerRepository } from '../services/blockchain/ledger.js';
 import { pdfUpload, validatePdfBuffer } from '../middleware/uploadSecurity.js';
-import { uploadCertificate } from '../services/storage/storage.js';
+import { deleteCertificate, uploadCertificate } from '../services/storage/storage.js';
 import { generateFileHash } from '../services/hashing/hash.js';
 import { randomUUID } from 'node:crypto';
 import { getOrganizationSelection, resolveIssuerAuthorization } from '../services/authorization/issuerOrganizations.js';
-import { certificateAccessAllowed } from '../middleware/authorize.js';
+import { authorizeIssuerProfile, certificateAccessAllowed } from '../middleware/authorize.js';
+import { certificateHashRepository } from '../repositories/certificateHashes.js';
+import { persistCertificateAndHash, removeUnanchoredCertificate } from '../services/certificates/persistence.js';
 
 export const issuerRouter = Router(); issuerRouter.use(authenticateUser);
 const validPublicKey = (value: unknown): value is string => {
@@ -29,7 +31,7 @@ async function requireLocalPrivateKeyMatch(keyId: string, publicKey: string) {
   } finally { privateKey.fill(0); }
 }
 
-issuerRouter.post('/register-key', async (req, res, next) => {
+issuerRouter.post('/register-key', authorizeIssuerProfile, async (req, res, next) => {
   try {
     const authorization = await resolveIssuerAuthorization(req.user!.id, 'REGISTER_KEY', getOrganizationSelection(req));
     const { keyId, publicKey, proof } = req.body as { keyId?: string; publicKey?: string; proof?: string };
@@ -43,7 +45,7 @@ issuerRouter.post('/register-key', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/rotate-key', async (req, res, next) => {
+issuerRouter.post('/rotate-key', authorizeIssuerProfile, async (req, res, next) => {
   try {
     const authorization = await resolveIssuerAuthorization(req.user!.id, 'ROTATE_KEY', getOrganizationSelection(req));
     const { keyId, publicKey, proof } = req.body as { keyId?: string; publicKey?: string; proof?: string };
@@ -57,7 +59,7 @@ issuerRouter.post('/rotate-key', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/keys/:keyId/revoke', async (req, res, next) => {
+issuerRouter.post('/keys/:keyId/revoke', authorizeIssuerProfile, async (req, res, next) => {
   try {
     const key = await issuerKeyRepository.get(req.params.keyId as string);
     if (!key) return res.status(404).json({ error: 'Issuer key not found' });
@@ -70,7 +72,7 @@ issuerRouter.post('/keys/:keyId/revoke', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/:id/sign', async (req, res, next) => {
+issuerRouter.post('/:id/sign', authorizeIssuerProfile, async (req, res, next) => {
   try {
     const storedCertificate = await certificateRepository.get(req.params.id as string);
     if (!storedCertificate) return res.status(404).json({ error: 'Certificate not found' });
@@ -107,36 +109,65 @@ issuerRouter.post('/verify-signature', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/:id/revoke-certificate', async (req, res, next) => {
+issuerRouter.post('/:id/revoke-certificate', authorizeIssuerProfile, async (req, res, next) => {
   try {
     const cert = await certificateRepository.get(req.params.id as string); if (!cert) return res.status(404).json({ error: 'Certificate not found' });
     const authorization = await resolveIssuerAuthorization(req.user!.id, 'REVOKE_CERTIFICATE', getOrganizationSelection(req));
     if (!cert.issuerId || cert.issuerId !== authorization.organization.id) return res.status(403).json({ error: 'Certificate is not owned by the selected issuer organization' });
+    if (cert.status === 'REVOKED') return res.status(409).json({ error: 'Certificate is already revoked' });
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
-    const updated = await certificateRepository.setStatus(cert.id, 'REVOKED'); if (!updated) return res.status(404).json({ error: 'Certificate not found' });
-    await ledgerRepository.add({ certificateId: cert.id, fingerprint: cert.sha256, issuerRef: cert.issuerId, eventType: 'CERTIFICATE_REVOKED' });
-    const { supabase } = await import('../config/supabase.js');
-    if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: cert.id, issuer_id: authorization.organization.id, reason: reason || null, revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Certificate revoked but revocation record persistence failed; reconcile from audit and ledger'); }
-    else if (process.env.NODE_ENV === 'production') throw new Error('Certificate revoked but Supabase revocation persistence is unavailable');
-    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REVOKE', targetId: cert.id, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id, reason: reason || undefined } }); return res.json({ certificateId: cert.id, status: 'REVOKED', reason: reason || null });
+    let updated: boolean;
+    try { updated = await certificateRepository.setStatus(cert.id, 'REVOKED', 'ACTIVE'); }
+    catch (error) { throw new Error('Certificate revocation status outcome is unknown; preserve records and verify status before retrying', { cause: error }); }
+    if (!updated) return res.status(409).json({ error: 'Certificate status changed; reload before revoking' });
+    try {
+      await ledgerRepository.add({ certificateId: cert.id, fingerprint: cert.sha256, issuerRef: cert.issuerId, eventType: 'CERTIFICATE_REVOKED' });
+      const { supabase } = await import('../config/supabase.js');
+      if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: cert.id, issuer_id: authorization.organization.id, reason: reason || null, revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Revocation record persistence failed'); }
+      else if (process.env.NODE_ENV === 'production') throw new Error('Supabase revocation persistence is unavailable');
+      await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REVOKE', targetId: cert.id, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id, reason: reason || undefined } });
+    } catch (error) {
+      throw new Error('Certificate status is REVOKED, but a later ledger, revocation, or audit write failed; preserve all records and reconcile before retrying', { cause: error });
+    }
+    return res.json({ certificateId: cert.id, status: 'REVOKED', reason: reason || null });
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/:id/reissue', pdfUpload.single('file'), async (req, res, next) => {
+issuerRouter.post('/:id/reissue', authorizeIssuerProfile, pdfUpload.single('file'), async (req, res, next) => {
   try {
     const previous = await certificateRepository.get(req.params.id as string); if (!previous) return res.status(404).json({ error: 'Certificate not found' });
     const authorization = await resolveIssuerAuthorization(req.user!.id, 'REISSUE', getOrganizationSelection(req));
     if (!previous.issuerId || previous.issuerId !== authorization.organization.id) return res.status(403).json({ error: 'Certificate is not owned by the selected issuer organization' });
+    if (previous.status !== 'ACTIVE') return res.status(409).json({ error: 'Only an ACTIVE certificate can be reissued' });
     if (!req.file) return res.status(400).json({ error: 'Replacement PDF file field is required' }); validatePdfBuffer(req.file.buffer);
     const sha256 = generateFileHash(req.file.buffer); const stored = await uploadCertificate(req.file.buffer);
     const replacement = { id: randomUUID(), ownerId: previous.ownerId, issuerId: authorization.organization.id, createdBy: req.user!.id, storageKey: stored.storageKey, sha256, status: 'ACTIVE' as const, createdAt: new Date().toISOString(), metadata: { ...(previous.metadata ?? {}), previousCertificateId: previous.id } };
-    await certificateRepository.create(replacement);
-    await certificateRepository.setStatus(previous.id, 'REVOKED');
-    await ledgerRepository.add({ certificateId: previous.id, fingerprint: previous.sha256, issuerRef: previous.issuerId, eventType: 'CERTIFICATE_REVOKED' });
-    await ledgerRepository.add({ certificateId: replacement.id, fingerprint: sha256, issuerRef: replacement.issuerId, eventType: 'CERTIFICATE_REISSUED' });
-    const { supabase } = await import('../config/supabase.js');
-    if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: previous.id, issuer_id: authorization.organization.id, reason: 'Reissued', revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Replacement issued but revocation record persistence failed; reconcile from ledger'); }
-    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REISSUE', targetId: replacement.id, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id, previousCertificateId: previous.id, sha256 } });
+    await persistCertificateAndHash(replacement, stored.storageKey, {
+      create: value => certificateRepository.create(value),
+      get: id => certificateRepository.get(id),
+      recordHash: (id, digest) => certificateHashRepository.record(id, digest),
+      deleteStorage: key => deleteCertificate(key)
+    }, false);
+    let revoked: boolean;
+    try { revoked = await certificateRepository.setStatus(previous.id, 'REVOKED', 'ACTIVE'); }
+    catch (error) { throw new Error('Reissue status outcome is unknown; both certificate records and storage were preserved for reconciliation', { cause: error }); }
+    if (!revoked) {
+      await removeUnanchoredCertificate(replacement.id, stored.storageKey, {
+        deleteRecord: id => certificateRepository.remove(id),
+        deleteStorage: key => deleteCertificate(key)
+      });
+      return res.status(409).json({ error: 'Certificate status changed during reissue; replacement was removed' });
+    }
+    try {
+      await certificateHashRepository.record(replacement.id, sha256);
+      await ledgerRepository.add({ certificateId: previous.id, fingerprint: previous.sha256, issuerRef: previous.issuerId, eventType: 'CERTIFICATE_REVOKED' });
+      await ledgerRepository.add({ certificateId: replacement.id, fingerprint: sha256, issuerRef: replacement.issuerId, eventType: 'CERTIFICATE_REISSUED' });
+      const { supabase } = await import('../config/supabase.js');
+      if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: previous.id, issuer_id: authorization.organization.id, reason: 'Reissued', revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Revocation record persistence failed'); }
+      await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REISSUE', targetId: replacement.id, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id, previousCertificateId: previous.id, sha256 } });
+    } catch (error) {
+      throw new Error('Previous certificate is REVOKED and replacement is saved, but a later hash, ledger, revocation, or audit write failed; preserve both certificates and reconcile before retrying', { cause: error });
+    }
     return res.status(201).json({ id: replacement.id, previousCertificateId: previous.id, sha256, status: replacement.status, createdAt: replacement.createdAt });
   } catch (e) { next(e); }
 });

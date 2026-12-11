@@ -12,13 +12,26 @@ import { ledgerRepository } from '../services/blockchain/ledger.js';
 import { shareRepository } from '../repositories/shares.js';
 import { authorizeCertificateSharing } from '../middleware/authorize.js';
 import { supabase } from '../config/supabase.js';
+import { certificateHashRepository } from '../repositories/certificateHashes.js';
+import { persistCertificateAndHash, deleteCertificateSafely } from '../services/certificates/persistence.js';
 
 export const certificateRouter = Router();
 certificateRouter.use(authenticateUser);
 certificateRouter.post('/upload', authorizeRole('STUDENT'), pdfUpload.single('file'), async (req, res, next) => {
   try { if (!req.file) return res.status(400).json({ error: 'PDF file field is required' }); validatePdfBuffer(req.file.buffer); const hash = generateFileHash(req.file.buffer); const all = await certificateRepository.list(); if (findDuplicateHash(hash, all.map(c => c.sha256))) return res.status(409).json({ error: 'A certificate with this fingerprint already exists', sha256: hash });
-    const stored = await uploadCertificate(req.file.buffer); const record = { id: randomUUID(), ownerId: req.user!.id, createdBy: req.user!.id, storageKey: stored.storageKey, sha256: hash, status: 'ACTIVE' as const, createdAt: new Date().toISOString() }; await certificateRepository.create(record);
-    await ledgerRepository.add({ certificateId: record.id, fingerprint: hash, eventType: 'CERTIFICATE_REGISTERED' }); await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_UPLOAD', targetId: record.id, outcome: 'SUCCESS', metadata: { sha256: hash, storage: stored.storage } });
+    const stored = await uploadCertificate(req.file.buffer); const record = { id: randomUUID(), ownerId: req.user!.id, createdBy: req.user!.id, storageKey: stored.storageKey, sha256: hash, status: 'ACTIVE' as const, createdAt: new Date().toISOString() };
+    await persistCertificateAndHash(record, stored.storageKey, {
+      create: value => certificateRepository.create(value),
+      get: id => certificateRepository.get(id),
+      recordHash: (id, sha256) => certificateHashRepository.record(id, sha256),
+      deleteStorage: key => deleteCertificate(key)
+    });
+    try {
+      await ledgerRepository.add({ certificateId: record.id, fingerprint: hash, eventType: 'CERTIFICATE_REGISTERED' });
+      await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_UPLOAD', targetId: record.id, outcome: 'SUCCESS', metadata: { sha256: hash, storage: stored.storage } });
+    } catch (error) {
+      throw new Error('Certificate, storage, and hash are saved, but ledger or audit recording failed; preserve the certificate and reconcile before retrying', { cause: error });
+    }
     return res.status(201).json({ id: record.id, sha256: hash, status: record.status, createdAt: record.createdAt });
   } catch (e) { next(e); }
 });
@@ -42,4 +55,4 @@ certificateRouter.post('/:id/shares', authorizeCertificateOwnership, authorizeRo
 certificateRouter.get('/:id/shares', authorizeCertificateOwnership, authorizeRole('STUDENT'), async (req, res, next) => { try { res.json(await shareRepository.listOwned(res.locals.certificate.id, req.user!.id)); } catch (e) { next(e); } });
 certificateRouter.delete('/:id/shares/:shareId', authorizeCertificateOwnership, authorizeRole('STUDENT'), async (req, res, next) => { try { const revoked = await shareRepository.revoke(req.params.shareId as string, req.user!.id); if (!revoked) return res.status(404).json({ error: 'Share not found or already revoked' }); await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_SHARE_REVOKE', targetId: req.params.shareId as string, outcome: 'SUCCESS', metadata: { certificateId: res.locals.certificate.id } }); return res.status(204).end(); } catch (e) { next(e); } });
 certificateRouter.get('/:id/shared-document', authorizeCertificateSharing, async (req, res, next) => { try { const doc = await retrieveCertificate(res.locals.certificate.storageKey); await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_SHARED_ACCESS', targetId: res.locals.certificate.id, outcome: 'SUCCESS' }); res.type('application/pdf').setHeader('Content-Disposition', 'attachment; filename="certificate.pdf"').send(doc); } catch (e) { next(e); } });
-certificateRouter.delete('/:id', authorizeCertificateOwnership, async (req, res, next) => { try { const c = res.locals.certificate; await deleteCertificate(c.storageKey); await certificateRepository.remove(c.id); await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_DELETE', targetId: c.id, outcome: 'SUCCESS' }); res.status(204).end(); } catch (e) { next(e); } });
+certificateRouter.delete('/:id', authorizeCertificateOwnership, async (req, res, next) => { try { const c = res.locals.certificate; await deleteCertificateSafely(c.id, c.storageKey, { deleteRecord: id => certificateRepository.remove(id), deleteStorage: key => deleteCertificate(key) }); await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_DELETE', targetId: c.id, outcome: 'SUCCESS' }); res.status(204).end(); } catch (e) { next(e); } });
