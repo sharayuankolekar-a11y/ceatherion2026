@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { supabase } from '../config/supabase.js';
+import { env } from '../config/env.js';
 
 type ShareRpcArgs = { p_id: string; p_certificate_id: string; p_owner_id: string; p_shared_with: string; p_expires_at: string };
 type ShareRpcCaller = (name: 'grant_certificate_share', args: ShareRpcArgs) => Promise<{ data: unknown; error: { message: string } | null }>;
