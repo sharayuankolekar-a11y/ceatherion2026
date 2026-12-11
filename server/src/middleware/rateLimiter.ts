@@ -1,0 +1,3 @@
+import type { Request, Response, NextFunction } from 'express';
+const buckets = new Map<string, { count: number; reset: number }>();
+export function rateLimiter(limit = 60, windowMs = 60_000) { return (req: Request, res: Response, next: NextFunction) => { const key = `${req.ip}:${req.path}`; const now = Date.now(); let b = buckets.get(key); if (!b || b.reset <= now) { b = { count: 0, reset: now + windowMs }; buckets.set(key, b); } b.count++; res.setHeader('RateLimit-Limit', limit); res.setHeader('RateLimit-Remaining', Math.max(0, limit - b.count)); if (b.count > limit) return res.status(429).json({ error: 'Too many requests' }); next(); }; }

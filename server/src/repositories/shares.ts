@@ -1,0 +1,53 @@
+import { randomUUID } from 'node:crypto';
+import { supabase } from '../config/supabase.js';
+import { env } from '../config/env.js';
+
+export interface CertificateShare {
+  id: string; certificateId: string; ownerId: string; recruiterId: string;
+  createdAt: string; expiresAt: string; revokedAt?: string;
+}
+export interface ShareRepository {
+  grant(input: Omit<CertificateShare, 'id'|'createdAt'|'revokedAt'>): Promise<CertificateShare>;
+  getActive(certificateId: string, recruiterId: string, now?: Date): Promise<CertificateShare | undefined>;
+  listOwned(certificateId: string, ownerId: string): Promise<CertificateShare[]>;
+  revoke(id: string, ownerId: string, now?: Date): Promise<boolean>;
+}
+
+export class MemoryShareRepository implements ShareRepository {
+  private rows = new Map<string, CertificateShare>();
+  async grant(input: Omit<CertificateShare, 'id'|'createdAt'|'revokedAt'>) {
+    for (const row of this.rows.values()) if (row.certificateId === input.certificateId && row.recruiterId === input.recruiterId && !row.revokedAt) this.rows.set(row.id, { ...row, revokedAt: new Date().toISOString() });
+    const row = { ...input, id: randomUUID(), createdAt: new Date().toISOString() }; this.rows.set(row.id, row); return row;
+  }
+  async getActive(certificateId: string, recruiterId: string, now = new Date()) { return [...this.rows.values()].find(r => r.certificateId === certificateId && r.recruiterId === recruiterId && !r.revokedAt && Date.parse(r.expiresAt) > now.getTime()); }
+  async listOwned(certificateId: string, ownerId: string) { return [...this.rows.values()].filter(r => r.certificateId === certificateId && r.ownerId === ownerId); }
+  async revoke(id: string, ownerId: string, now = new Date()) { const row = this.rows.get(id); if (!row || row.ownerId !== ownerId || row.revokedAt) return false; this.rows.set(id, { ...row, revokedAt: now.toISOString() }); return true; }
+}
+
+export class SupabaseShareRepository implements ShareRepository {
+  private required() { if (!supabase) throw new Error('Supabase is not configured'); return supabase; }
+  private map(r: any): CertificateShare { return { id: r.id, certificateId: r.certificate_id, ownerId: r.owner_id, recruiterId: r.shared_with, createdAt: r.created_at, expiresAt: r.expires_at, ...(r.revoked_at ? { revokedAt: r.revoked_at } : {}) }; }
+  async grant(input: Omit<CertificateShare, 'id'|'createdAt'|'revokedAt'>) {
+    if (env.NODE_ENV === 'production') {
+      const { data, error } = await this.required().rpc('grant_certificate_share', { p_id: randomUUID(), p_certificate_id: input.certificateId, p_owner_id: input.ownerId, p_shared_with: input.recruiterId, p_expires_at: input.expiresAt });
+      if (error) throw new Error(`Certificate share grant failed: ${error.message}`);
+      return this.map(Array.isArray(data) ? data[0] : data);
+    }
+    const { data, error } = await this.required().from('certificate_shares').insert({ id: randomUUID(), certificate_id: input.certificateId, owner_id: input.ownerId, shared_with: input.recruiterId, expires_at: input.expiresAt }).select('*').single();
+    if (error || !data) throw new Error('Certificate share grant failed'); return this.map(data);
+  }
+  async getActive(certificateId: string, recruiterId: string, now = new Date()) {
+    const { data, error } = await this.required().from('certificate_shares').select('*').eq('certificate_id', certificateId).eq('shared_with', recruiterId).is('revoked_at', null).gt('expires_at', now.toISOString()).order('created_at', { ascending: false }).limit(1).maybeSingle();
+    if (error) throw new Error('Certificate share lookup failed'); return data ? this.map(data) : undefined;
+  }
+  async listOwned(certificateId: string, ownerId: string) {
+    const { data, error } = await this.required().from('certificate_shares').select('*').eq('certificate_id', certificateId).eq('owner_id', ownerId).order('created_at', { ascending: false }).limit(100);
+    if (error) throw new Error('Certificate share listing failed'); return (data ?? []).map(row => this.map(row));
+  }
+  async revoke(id: string, ownerId: string, now = new Date()) {
+    const { data, error } = await this.required().from('certificate_shares').update({ revoked_at: now.toISOString() }).eq('id', id).eq('owner_id', ownerId).is('revoked_at', null).select('id').maybeSingle();
+    if (error) throw new Error('Certificate share revocation failed'); return Boolean(data);
+  }
+}
+
+export const shareRepository: ShareRepository = supabase ? new SupabaseShareRepository() : new MemoryShareRepository();
