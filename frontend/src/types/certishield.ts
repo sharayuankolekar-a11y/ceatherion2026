@@ -196,6 +196,8 @@ export interface SharePermissionConfig {
   expiresAt: string;
   hidePersonalAddress?: boolean;
   hidePhoneNumber?: boolean;
+  recruiterId?: string;
+  shareId?: string;
 }
 
 export interface UploadCertificatePayload {
@@ -203,4 +205,101 @@ export interface UploadCertificatePayload {
   title?: string;
   documentType: DocumentType;
   issuerName?: string;
+}
+
+// Express backend contract types (docs/API_CONTRACT.md)
+export interface BackendHealthResponse {
+  status: string;
+  storage: string;
+  ledger: string;
+  timestamp: string;
+}
+
+export interface BackendCertificate {
+  id: string;
+  ownerId: string;
+  issuerId?: string;
+  sha256: string;
+  signature?: string;
+  status: 'ACTIVE' | 'REVOKED';
+  createdAt: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface BackendLedgerBlock {
+  index: number;
+  blockId: string;
+  transactionId: string;
+  certificateId: string;
+  certificateRef?: string;
+  fingerprint: string;
+  issuerRef?: string;
+  eventType: string;
+  timestamp: string;
+  previousHash: string;
+  hash: string;
+}
+
+export interface BackendFraudAnomaly {
+  code: string;
+  severity: 'LOW' | 'MEDIUM' | 'HIGH';
+  evidence: string;
+  explanation: string;
+  source: 'HEURISTIC' | 'AI';
+  weight?: number;
+}
+
+export interface BackendVerificationResponse {
+  certificateId: string;
+  fingerprint: {
+    registered: string;
+    submitted: string;
+    status: 'INTEGRITY_VERIFIED' | 'INTEGRITY_FAILED';
+  };
+  signature:
+    | 'SIGNATURE_VALID'
+    | 'SIGNATURE_INVALID'
+    | 'UNSIGNED'
+    | 'UNKNOWN_ISSUER'
+    | 'KEY_REVOKED';
+  issuer: 'ISSUER_TRUSTED' | 'ISSUER_UNVERIFIED';
+  ledger:
+    | 'LEDGER_VALID'
+    | 'LEDGER_INVALID'
+    | {
+        valid: boolean;
+        errors?: string[];
+        checkedBlocks?: number;
+        firstInvalidIndex?: number;
+      };
+  revocation: 'REVOKED' | 'NOT_REVOKED' | 'ACTIVE';
+  reviewRequired: boolean;
+  status?: string;
+  fraud?: {
+    analysisStatus?: string;
+    analysisSources?: Record<string, unknown>;
+    metadata?: Record<string, unknown>;
+    structure?: {
+      fontNames?: string[];
+      pageCount?: number;
+    };
+    extractedText?: string;
+    credentialFields?: Record<string, { value: string; source: string } | null>;
+    anomalies?: BackendFraudAnomaly[];
+    score?: number;
+    classification?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+    manualReviewRecommended?: boolean;
+    explanation?: string;
+  };
+  audit?: string;
+}
+
+export interface BackendAuditEvent {
+  eventId: string;
+  actorId?: string;
+  action: string;
+  targetId?: string;
+  timestamp: string;
+  outcome: 'SUCCESS' | 'FAILURE';
+  metadata?: Record<string, unknown>;
 }

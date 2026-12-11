@@ -966,7 +966,7 @@ export const StudentDashboard: React.FC = () => {
                   <>
                     <div className="rounded-xl bg-white p-3 shadow-lg">
                       <QRCodeSVG
-                        value={shareConfig.qrPayload}
+                        value={`${window.location.origin}/recruiter?token=${shareConfig.shareToken}`}
                         size={168}
                         level="M"
                         bgColor="#FFFFFF"
