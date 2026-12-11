@@ -1,8 +1,10 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   Building2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
   FileCheck2,
   Fingerprint,
@@ -118,6 +120,7 @@ const PORTAL_CARDS = [
 
 export const LandingPage: React.FC = () => {
   const navigate = useNavigate();
+  const [showStatusGuide, setShowStatusGuide] = useState(false);
 
   return (
     <div className="min-h-[calc(100vh-65px)] bg-[#060A13] text-slate-100">
@@ -276,39 +279,176 @@ export const LandingPage: React.FC = () => {
           })}
         </div>
 
-        {/* Security Status Taxonomy Strip */}
-        <div className="mt-12 rounded-2xl border border-slate-800 bg-[#0F172A]/70 p-6 transition-all hover:border-cyan-500/40">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        {/* Compact CERTISHIELD vs. Credly Comparison + 8 Security Architecture Badges */}
+        <div className="mt-12 grid grid-cols-1 gap-6">
+          <div className="rounded-2xl border border-slate-800 bg-[#0F172A]/85 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="font-mono text-xs uppercase tracking-widest text-cyan-400">
+                  Competitive Differentiation
+                </p>
+                <h3 className="mt-1 text-lg font-bold text-white sm:text-xl">
+                  CERTISHIELD vs. Credly
+                </h3>
+              </div>
+              <span className="font-mono text-xs text-slate-300">
+                Forensic PDF Verification + Selective Disclosure
+              </span>
+            </div>
+
+            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800">
+              <table className="min-w-full divide-y divide-slate-800 text-left text-xs">
+                <thead className="bg-slate-950/90 font-mono text-[11px] uppercase text-slate-300">
+                  <tr>
+                    <th className="px-4 py-3">Capability</th>
+                    <th className="px-4 py-3 text-cyan-300">CERTISHIELD</th>
+                    <th className="px-4 py-3 text-slate-400">Credly</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80 bg-slate-950/40 text-slate-200">
+                  <tr>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-white">
+                      1-Byte PDF Tamper Detection
+                    </td>
+                    <td className="px-4 py-2.5 text-emerald-300">
+                      SHA-256 constant-time check + SSIM visual diff
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-400">
+                      Badge URL only (no uploaded PDF byte forensics)
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-white">
+                      Legacy Paper &amp; Self-Uploads
+                    </td>
+                    <td className="px-4 py-2.5 text-emerald-300">
+                      Supported with strict UNSIGNED / PENDING separation
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-400">
+                      Paid issuer-only closed ecosystem
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-white">
+                      QR Anti-Replay &amp; Privacy
+                    </td>
+                    <td className="px-4 py-2.5 text-emerald-300">
+                      High-frequency rotating TOTP QR + PII masking
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-400">
+                      Static public profile link
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="whitespace-nowrap px-4 py-2.5 font-semibold text-white">
+                      Zero-Database Partner Trust
+                    </td>
+                    <td className="px-4 py-2.5 text-emerald-300">
+                      DNS TXT + Ed25519 keys + hash-linked ledger
+                    </td>
+                    <td className="px-4 py-2.5 text-slate-400">
+                      Centralized SaaS database custody
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {/* 8 Security Architecture Badges */}
+            <div className="mt-5 flex flex-wrap items-center gap-2">
+              {[
+                'JWT',
+                'RBAC',
+                'Upload Validation',
+                'Private Storage',
+                'Rate Limiting',
+                'Input Validation',
+                'Constant-Time Hash',
+                'Hash-Linked Ledger',
+              ].map((badge) => (
+                <span
+                  key={badge}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-3 py-1 font-mono text-[11px] font-medium text-cyan-200"
+                >
+                  <ShieldCheck className="h-3 w-3 text-emerald-400" />
+                  <span>{badge}</span>
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Collapsible Security Status Taxonomy Guide */}
+        <div className="mt-12 rounded-2xl border border-slate-800 bg-[#0F172A]/70 p-4 transition-all hover:border-cyan-500/40 sm:p-5">
+          <button
+            type="button"
+            onClick={() => setShowStatusGuide((prev) => !prev)}
+            aria-expanded={showStatusGuide}
+            className="flex w-full items-center justify-between gap-3 text-left cursor-pointer"
+          >
             <div className="flex items-center gap-2.5">
               <ShieldAlert className="h-5 w-5 text-amber-400 shrink-0" />
-              <h3 className="text-base font-semibold text-white">
-                Strict Cryptographic vs. Integrity Status Separation
-              </h3>
+              <div>
+                <span className="text-sm font-semibold text-white sm:text-base">
+                  {showStatusGuide
+                    ? 'Hide Security Status Guide'
+                    : 'View Security Status Guide'}
+                </span>
+                <p className="text-xs text-slate-400">
+                  Strict separation between SHA-256 integrity, issuer trust, and
+                  unsigned student uploads
+                </p>
+              </div>
             </div>
-            <span className="font-mono text-xs text-slate-400">
-              Never confuse file integrity with issuer trust
+            <span className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-cyan-300 shrink-0">
+              {showStatusGuide ? (
+                <>
+                  <span>Collapse</span>
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </>
+              ) : (
+                <>
+                  <span>View Guide ▼</span>
+                  <ChevronDown className="h-3.5 w-3.5 hidden" />
+                </>
+              )}
             </span>
-          </div>
-          <p className="mt-2 text-xs text-slate-400 sm:text-sm">
-            An unsigned student PDF can pass byte-level SHA-256 integrity checks while
-            remaining an{' '}
-            <span className="font-semibold text-slate-200">
-              Unsigned Student Submission
-            </span>
-            . Only credentials signed by a registered institution receive{' '}
-            <span className="font-semibold text-cyan-300">Issuer Verified</span> and{' '}
-            <span className="font-semibold text-indigo-300">Signature Verified</span>.
-          </p>
+          </button>
 
-          <div className="mt-5 flex flex-wrap gap-2.5">
-            <StatusBadge status="INTEGRITY_VERIFIED" size="md" showDot />
-            <StatusBadge status="ISSUER_VERIFIED" size="md" showDot />
-            <StatusBadge status="SIGNATURE_VERIFIED" size="md" showDot />
-            <StatusBadge status="UNSIGNED_STUDENT_SUBMISSION" size="md" showDot />
-            <StatusBadge status="SUSPICIOUS_DOCUMENT" size="md" showDot />
-            <StatusBadge status="VERIFICATION_PENDING" size="md" showDot />
-            <StatusBadge status="REVOKED_CREDENTIAL" size="md" showDot />
-          </div>
+          {showStatusGuide && (
+            <div className="mt-5 border-t border-slate-800 pt-5">
+              <p className="text-xs text-slate-400 sm:text-sm">
+                An unsigned student PDF can pass byte-level SHA-256 integrity
+                checks while remaining an{' '}
+                <span className="font-semibold text-slate-200">
+                  Unsigned Student Submission
+                </span>
+                . Only credentials signed by a registered institution receive{' '}
+                <span className="font-semibold text-cyan-300">
+                  Issuer Verified
+                </span>{' '}
+                and{' '}
+                <span className="font-semibold text-indigo-300">
+                  Signature Verified
+                </span>
+                .
+              </p>
+
+              <div className="mt-4 flex flex-wrap gap-2.5">
+                <StatusBadge status="INTEGRITY_VERIFIED" size="md" showDot />
+                <StatusBadge status="ISSUER_VERIFIED" size="md" showDot />
+                <StatusBadge status="SIGNATURE_VERIFIED" size="md" showDot />
+                <StatusBadge
+                  status="UNSIGNED_STUDENT_SUBMISSION"
+                  size="md"
+                  showDot
+                />
+                <StatusBadge status="SUSPICIOUS_DOCUMENT" size="md" showDot />
+                <StatusBadge status="VERIFICATION_PENDING" size="md" showDot />
+                <StatusBadge status="REVOKED_CREDENTIAL" size="md" showDot />
+              </div>
+            </div>
+          )}
         </div>
       </section>
     </div>

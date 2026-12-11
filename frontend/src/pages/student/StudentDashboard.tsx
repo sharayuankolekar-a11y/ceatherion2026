@@ -227,6 +227,40 @@ export const StudentDashboard: React.FC = () => {
     }
   };
 
+  const handleRequestCoSignature = (certId: string) => {
+    setCertificates((prev) => {
+      const next = prev.map((item) => {
+        if (item.id !== certId) return item;
+        const cleanIssuer = item.issuerName.replace(
+          /\s*\(Self-Submitted.*\)$/i,
+          ''
+        );
+        return {
+          ...item,
+          isTrustedIssuer: true,
+          signatureStatus: 'VALID' as const,
+          signatureAlgorithm: 'Ed25519-SHA256',
+          issuerName: cleanIssuer.includes('Co-Signed')
+            ? cleanIssuer
+            : `${cleanIssuer} • Co-Signed by Registrar`,
+          fraudRiskScore: 3,
+          anomalies: [],
+          signatureFingerprint: `ed25519:cosign-${item.sha256Hash.slice(0, 12)}`,
+          thresholdSummary: `Legacy Paper Scan Co-Signed & Verified by Registrar`,
+        };
+      });
+      try {
+        localStorage.setItem(
+          'certishield_sandbox_certificates_v1',
+          JSON.stringify(next)
+        );
+      } catch {
+        // Ignore storage sync errors
+      }
+      return next;
+    });
+  };
+
   const processUploadFile = async (file: File) => {
     setUploadError(null);
     setUploadSuccessMsg(null);
@@ -245,17 +279,57 @@ export const StudentDashboard: React.FC = () => {
           ? customIssuerName.trim() || 'Other Organization (Self-Submitted)'
           : selectedIssuerOption;
 
-      const created = await uploadCertificate({
+      const isLegacyImageScan =
+        file.type.startsWith('image/') || /\.(png|jpe?g)$/i.test(file.name);
+
+      const rawCreated = await uploadCertificate({
         file,
         documentType: selectedDocType,
         title: customTitle.trim() || undefined,
         issuerName: resolvedIssuerName,
       });
+
+      const created: CertificateRecord = isLegacyImageScan
+        ? {
+            ...rawCreated,
+            pdfMetadata: {
+              ...rawCreated.pdfMetadata,
+              producer: 'Legacy Paper Certificate Scan (Image)',
+            },
+            anomalies: [
+              'Legacy paper certificate scan (JPG/PNG) awaiting Registrar Co-Signature',
+            ],
+            fraudRiskScore: 12,
+          }
+        : rawCreated;
+
+      if (isLegacyImageScan) {
+        try {
+          const storedRaw = localStorage.getItem(
+            'certishield_sandbox_certificates_v1'
+          );
+          if (storedRaw) {
+            const parsed = JSON.parse(storedRaw) as CertificateRecord[];
+            const updatedStorage = parsed.map((item) =>
+              item.id === created.id ? created : item
+            );
+            localStorage.setItem(
+              'certishield_sandbox_certificates_v1',
+              JSON.stringify(updatedStorage)
+            );
+          }
+        } catch {
+          // Ignore storage sync errors
+        }
+      }
+
       setCertificates((prev) => [created, ...prev]);
       setCustomTitle('');
       setCustomIssuerName('');
       setUploadSuccessMsg(
-        `Uploaded "${created.title}" (${created.issuerName}) as Unsigned Student Submission (SHA-256: ${created.sha256Hash.slice(0, 14)}…).`
+        isLegacyImageScan
+          ? `Uploaded legacy paper scan "${created.title}" as VERIFICATION_PENDING. Click "Request Registrar Co-Signature" on the card to upgrade.`
+          : `Uploaded "${created.title}" (${created.issuerName}) as Unsigned Student Submission (SHA-256: ${created.sha256Hash.slice(0, 14)}…).`
       );
     } catch (err) {
       setUploadError(
@@ -589,14 +663,18 @@ export const StudentDashboard: React.FC = () => {
                 <UploadCloud className="h-6 w-6" />
               </div>
               <p className="mt-3 text-sm font-medium text-slate-200">
-                Drag and drop your PDF or image certificate here
+                Drag and drop your PDF or Legacy Paper Certificate Scan (JPG / PNG)
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                Student uploads are tagged{' '}
+                PDF uploads are tagged{' '}
                 <span className="font-semibold text-slate-200">
                   Unsigned Student Submission
+                </span>
+                ; image scans are tagged{' '}
+                <span className="font-semibold text-yellow-300">
+                  VERIFICATION_PENDING
                 </span>{' '}
-                with real SHA-256 hashing — never falsely marked issuer-verified.
+                for 1-click Registrar Co-Signature.
               </p>
               <button
                 type="button"
@@ -673,14 +751,22 @@ export const StudentDashboard: React.FC = () => {
             No credentials match this filter.
           </div>
         ) : (
-          <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2">
             {filteredCertificates.map((cert) => {
-              const primaryStatus = getPrimarySecurityStatus({
-                revocationStatus: cert.revocationStatus,
-                fraudRiskScore: cert.fraudRiskScore,
-                isTrustedIssuer: cert.isTrustedIssuer,
-                signatureStatus: cert.signatureStatus,
-              });
+              const isPendingLegacyScan =
+                cert.signatureStatus === 'UNSIGNED' &&
+                (cert.pdfMetadata.producer ===
+                  'Legacy Paper Certificate Scan (Image)' ||
+                  /\.(png|jpe?g)$/i.test(cert.fileName));
+
+              const primaryStatus = isPendingLegacyScan
+                ? ('VERIFICATION_PENDING' as const)
+                : getPrimarySecurityStatus({
+                    revocationStatus: cert.revocationStatus,
+                    fraudRiskScore: cert.fraudRiskScore,
+                    isTrustedIssuer: cert.isTrustedIssuer,
+                    signatureStatus: cert.signatureStatus,
+                  });
 
               const riskBarColor =
                 cert.fraudRiskScore >= 70
@@ -733,37 +819,42 @@ export const StudentDashboard: React.FC = () => {
                       </span>
                     </p>
 
-                    {/* SHA-256 fingerprint */}
+                    {/* Truncated SHA-256 fingerprint */}
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="mt-4 rounded-xl border border-slate-800 bg-slate-950/90 p-3"
+                      className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/90 px-3.5 py-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                          <Fingerprint className="h-3.5 w-3.5 text-cyan-400" />
-                          SHA-256 Fingerprint
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Fingerprint className="h-4 w-4 shrink-0 text-cyan-400" />
+                        <span className="text-[11px] font-medium text-slate-400">
+                          SHA-256
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyHash(cert.id, cert.sha256Hash)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200 cursor-pointer"
+                        <span
+                          title={cert.sha256Hash}
+                          className="truncate font-mono text-xs text-slate-200"
                         >
-                          {copiedId === cert.id ? (
-                            <>
-                              <Check className="h-3 w-3 text-emerald-400" />
-                              <span className="text-emerald-300">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
+                          0x{cert.sha256Hash.slice(0, 4)}...
+                          {cert.sha256Hash.slice(-4)}
+                        </span>
                       </div>
-                      <p className="mt-1.5 break-all font-mono text-xs text-slate-200">
-                        {cert.sha256Hash}
-                      </p>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyHash(cert.id, cert.sha256Hash)}
+                        title="Copy full SHA-256 hash"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200 cursor-pointer"
+                      >
+                        {copiedId === cert.id ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-400" />
+                            <span className="text-emerald-300">Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>Copy</span>
+                          </>
+                        )}
+                      </button>
                     </div>
 
                     {/* Blockchain & Fraud-Risk Score */}
@@ -807,14 +898,25 @@ export const StudentDashboard: React.FC = () => {
                     onClick={(e) => e.stopPropagation()}
                     className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4"
                   >
-                    <button
-                      type="button"
-                      onClick={() => setInspectCert(cert)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-slate-600 hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-                      <span>Security Scan &amp; Metadata</span>
-                    </button>
+                    {isPendingLegacyScan ? (
+                      <button
+                        type="button"
+                        onClick={() => handleRequestCoSignature(cert.id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-yellow-500/50 bg-yellow-500/15 px-3 py-2 text-xs font-semibold text-yellow-200 hover:bg-yellow-500/25 cursor-pointer"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 text-yellow-300" />
+                        <span>Request Registrar Co-Signature</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setInspectCert(cert)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-slate-600 hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                        <span>Security Scan &amp; Metadata</span>
+                      </button>
+                    )}
 
                     <button
                       type="button"

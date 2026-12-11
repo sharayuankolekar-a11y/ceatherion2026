@@ -6,6 +6,7 @@ import {
   Home,
   Menu,
   Radio,
+  RotateCcw,
   ScanSearch,
   ShieldCheck,
   X,
@@ -120,6 +121,19 @@ export const Navbar: React.FC = () => {
             <span>
               {liveBackend ? 'Live Server Connected' : 'Local Crypto Engine'}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              localStorage.clear();
+              window.location.reload();
+            }}
+            title="Reset demo state and clear uploaded test certificates"
+            className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-900/70 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-slate-600 hover:bg-slate-800 hover:text-white cursor-pointer"
+          >
+            <RotateCcw className="h-3 w-3 shrink-0" />
+            <span className="hidden sm:inline">Reset Demo</span>
           </button>
 
           {/* Mobile/Tablet Hamburger */}

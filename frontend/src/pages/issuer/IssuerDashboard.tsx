@@ -182,8 +182,11 @@ function isBlockedPublicDomain(domainOrEmail: string): boolean {
   );
 }
 
+type IssuerTab = 'ISSUE_WEBHOOKS' | 'LEDGER_REVOCATIONS' | 'DOMAIN_KEYS';
+
 export const IssuerDashboard: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [activeTab, setActiveTab] = useState<IssuerTab>('ISSUE_WEBHOOKS');
 
   const [profile, setProfile] = useState<IssuerOrganizationProfile | null>(null);
   const [issuedCerts, setIssuedCerts] = useState<CertificateRecord[]>([]);
@@ -566,8 +569,59 @@ export const IssuerDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* 3-Layer Domain Trust & Public-Key Authenticity Verification Card */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
+      {/* 3-Tab Navigation Bar */}
+      <nav
+        aria-label="Issuer Portal Sections"
+        className="mt-6 flex flex-wrap gap-2 rounded-2xl border border-slate-800 bg-[#0F172A]/80 p-2"
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('ISSUE_WEBHOOKS')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all cursor-pointer sm:text-sm ${
+            activeTab === 'ISSUE_WEBHOOKS'
+              ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 shadow-sm'
+              : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+          }`}
+        >
+          <FileCheck2 className="h-4 w-4 text-emerald-400" />
+          <span>Issue &amp; Partner Webhooks</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('LEDGER_REVOCATIONS')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all cursor-pointer sm:text-sm ${
+            activeTab === 'LEDGER_REVOCATIONS'
+              ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 shadow-sm'
+              : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+          }`}
+        >
+          <Layers className="h-4 w-4 text-cyan-400" />
+          <span>Issued Ledger &amp; Revocations</span>
+          <span className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-[10px] text-slate-300">
+            {issuedCerts.length}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('DOMAIN_KEYS')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-all cursor-pointer sm:text-sm ${
+            activeTab === 'DOMAIN_KEYS'
+              ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 shadow-sm'
+              : 'text-slate-300 hover:bg-slate-800/70 hover:text-white border border-transparent'
+          }`}
+        >
+          <Globe className="h-4 w-4 text-indigo-400" />
+          <span>Domain Trust &amp; Public Keys</span>
+        </button>
+      </nav>
+
+      {/* TAB 3: Domain Trust & Public Keys */}
+      {activeTab === 'DOMAIN_KEYS' && (
+        <div className="mt-6 space-y-6">
+          {/* 3-Layer Domain Trust & Public-Key Authenticity Verification Card */}
+          <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/15 text-emerald-300">
@@ -741,10 +795,8 @@ export const IssuerDashboard: React.FC = () => {
         </div>
       </section>
 
-      {/* Main Two-Column Grid: Public Key Registration + Official Issuance Form */}
-      <div className="mt-8 grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* 2. Cryptographic Public-Key Registration Panel */}
-        <section className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6 xl:col-span-5">
+      {/* Cryptographic Public-Key Registration Panel (Tab 3) */}
+      <section className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
           <div>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -856,8 +908,73 @@ export const IssuerDashboard: React.FC = () => {
           </div>
         </section>
 
-        {/* 3. Official Certificate Issuance & Digital Signing Form */}
-        <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6 xl:col-span-7">
+        {/* Verification Activity & Security Audit Feed (Tab 3) */}
+        <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <Activity className="h-5 w-5 text-emerald-400" />
+              <h2 className="text-lg font-bold text-white">
+                Verification Activity &amp; Security Audit Feed
+              </h2>
+            </div>
+            <span className="font-mono text-xs text-slate-400">
+              {auditFeed.length} event(s)
+            </span>
+          </div>
+
+          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800">
+            <table className="min-w-full divide-y divide-slate-800 text-left text-xs">
+              <thead className="bg-slate-950/90 font-mono text-[11px] uppercase text-slate-400">
+                <tr>
+                  <th className="px-4 py-3">Actor</th>
+                  <th className="px-4 py-3">Action</th>
+                  <th className="px-4 py-3">Target Certificate</th>
+                  <th className="px-4 py-3">Timestamp</th>
+                  <th className="px-4 py-3">Outcome</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/80 bg-slate-950/40 text-slate-200">
+                {auditFeed.map((entry) => (
+                  <tr key={entry.id} className="hover:bg-slate-900/60">
+                    <td className="whitespace-nowrap px-4 py-3 font-medium text-white">
+                      {entry.actor}
+                    </td>
+                    <td className="min-w-[220px] px-4 py-3">{entry.action}</td>
+                    <td className="min-w-[180px] px-4 py-3 font-mono text-[11px] text-cyan-300">
+                      {entry.targetCertificate}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-400">
+                      {new Date(entry.timestamp).toLocaleString()}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                          entry.outcome === 'SUCCESS'
+                            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                            : entry.outcome === 'WARNING'
+                              ? 'border-orange-500/40 bg-orange-500/15 text-orange-300'
+                              : entry.outcome === 'ALERT'
+                                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                : 'border-slate-600/40 bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {entry.outcome}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+      )}
+
+      {/* TAB 1: Issue & Partner Webhooks */}
+      {activeTab === 'ISSUE_WEBHOOKS' && (
+      <div className="mt-6 space-y-6">
+        {/* Official Certificate Issuance & Digital Signing Form */}
+        <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <FileCheck2 className="h-5 w-5 text-emerald-400" />
@@ -1042,10 +1159,141 @@ export const IssuerDashboard: React.FC = () => {
             </div>
           </form>
         </section>
-      </div>
 
-      {/* 4. Issued Certificates Ledger & Revocation Table */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
+        {/* Partner Webhook & Zero-Database Collaboration Simulator */}
+        <section className="rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/15 text-cyan-300">
+                <Server className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">
+                  Partner Webhook &amp; Zero-Database Collaboration Simulator
+                </h2>
+                <p className="text-xs text-slate-400">
+                  Trigger signed credential issuance webhooks from all 6 partner
+                  institutions. Only cryptographic hashes and verification URLs
+                  are anchored — partner databases remain completely private.
+                </p>
+              </div>
+            </div>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-semibold text-emerald-300">
+              <Lock className="h-3 w-3" />
+              Zero-DB • piiStoredOnChain: false
+            </span>
+          </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-6 xl:grid-cols-12">
+            {/* 6 Partner Trigger Buttons */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:col-span-7">
+              {PARTNER_PRESETS.map((preset) => {
+                const isBusy = webhookBusyCode === preset.shortCode;
+                return (
+                  <button
+                    key={preset.shortCode}
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() => handleTriggerPartnerWebhook(preset)}
+                    className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all cursor-pointer disabled:opacity-60 ${preset.accentClass}`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-bold uppercase tracking-wider">
+                          {preset.shortCode} • {preset.domain}
+                        </span>
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                      </div>
+                      <div className="mt-1.5 text-xs font-bold text-white">
+                        {preset.partnerName}
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-200">
+                        Issues: {preset.credentialTitle}
+                      </div>
+                    </div>
+                    <div className="mt-2.5 truncate font-mono text-[10px] text-slate-300">
+                      {preset.verificationUrl}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Webhook JSON Payload Inspector */}
+            <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/90 p-4 xl:col-span-5">
+              <div>
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <Terminal className="h-4 w-4 text-cyan-400" />
+                    <span className="font-mono text-xs font-semibold text-white">
+                      Webhook JSON Payload Inspector
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(
+                        'webhook-json',
+                        JSON.stringify(latestWebhookPayload, null, 2)
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-cyan-300 cursor-pointer"
+                  >
+                    {copiedKey === 'webhook-json' ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {copiedKey === 'webhook-json' ? 'Copied' : 'Copy JSON'}
+                    </span>
+                  </button>
+                </div>
+
+                <pre className="mt-3 overflow-x-auto font-mono text-[11px] leading-relaxed text-emerald-300">
+                  {JSON.stringify(
+                    {
+                      partner: latestWebhookPayload.partner,
+                      domain: latestWebhookPayload.domain,
+                      domainVerified: latestWebhookPayload.domainVerified,
+                      publicKeyFingerprint:
+                        latestWebhookPayload.publicKeyFingerprint,
+                      credentialHash: latestWebhookPayload.credentialHash,
+                      verificationUrl: latestWebhookPayload.verificationUrl,
+                      piiStoredOnChain: latestWebhookPayload.piiStoredOnChain,
+                    },
+                    null,
+                    2
+                  )}
+                </pre>
+              </div>
+
+              {webhookNotice ? (
+                <div className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
+                  {webhookNotice}
+                </div>
+              ) : (
+                <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-[11px] text-slate-300">
+                  Click any of the 6 partner webhook triggers to issue a signed
+                  credential directly into the shared ledger for{' '}
+                  <span className="font-mono text-cyan-300">/student</span> and{' '}
+                  <span className="font-mono text-emerald-300">/recruiter</span>
+                  .
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+      )}
+
+      {/* TAB 2: Issued Ledger & Revocations */}
+      {activeTab === 'LEDGER_REVOCATIONS' && (
+      <section className="mt-6 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2.5">
             <Layers className="h-5 w-5 text-cyan-400" />
@@ -1184,194 +1432,7 @@ export const IssuerDashboard: React.FC = () => {
           </table>
         </div>
       </section>
-
-      {/* 5. Partner Webhook & Zero-Database Collaboration Simulator */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-500/40 bg-cyan-500/15 text-cyan-300">
-              <Server className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-lg font-bold text-white">
-                Partner Webhook &amp; Zero-Database Collaboration Simulator
-              </h2>
-              <p className="text-xs text-slate-400">
-                Trigger signed credential issuance webhooks from all 6 partner
-                institutions. Only cryptographic hashes and verification URLs
-                are anchored — partner databases remain completely private.
-              </p>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 font-mono text-[11px] font-semibold text-emerald-300">
-            <Lock className="h-3 w-3" />
-            Zero-DB • piiStoredOnChain: false
-          </span>
-        </div>
-
-        <div className="mt-5 grid grid-cols-1 gap-6 xl:grid-cols-12">
-          {/* 6 Partner Trigger Buttons */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:col-span-7">
-            {PARTNER_PRESETS.map((preset) => {
-              const isBusy = webhookBusyCode === preset.shortCode;
-              return (
-                <button
-                  key={preset.shortCode}
-                  type="button"
-                  disabled={isBusy}
-                  onClick={() => handleTriggerPartnerWebhook(preset)}
-                  className={`flex flex-col justify-between rounded-xl border p-3.5 text-left transition-all cursor-pointer disabled:opacity-60 ${preset.accentClass}`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] font-bold uppercase tracking-wider">
-                        {preset.shortCode} • {preset.domain}
-                      </span>
-                      {isBusy ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                      ) : (
-                        <Send className="h-3.5 w-3.5 shrink-0" />
-                      )}
-                    </div>
-                    <div className="mt-1.5 text-xs font-bold text-white">
-                      {preset.partnerName}
-                    </div>
-                    <div className="mt-1 text-[11px] text-slate-200">
-                      Issues: {preset.credentialTitle}
-                    </div>
-                  </div>
-                  <div className="mt-2.5 truncate font-mono text-[10px] text-slate-300">
-                    {preset.verificationUrl}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Live Webhook JSON Payload Inspector */}
-          <div className="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/90 p-4 xl:col-span-5">
-            <div>
-              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-                <div className="flex items-center gap-2">
-                  <Terminal className="h-4 w-4 text-cyan-400" />
-                  <span className="font-mono text-xs font-semibold text-white">
-                    Webhook JSON Payload Inspector
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    handleCopyText(
-                      'webhook-json',
-                      JSON.stringify(latestWebhookPayload, null, 2)
-                    )
-                  }
-                  className="inline-flex items-center gap-1 text-[11px] text-slate-300 hover:text-cyan-300 cursor-pointer"
-                >
-                  {copiedKey === 'webhook-json' ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  <span>
-                    {copiedKey === 'webhook-json' ? 'Copied' : 'Copy JSON'}
-                  </span>
-                </button>
-              </div>
-
-              <pre className="mt-3 overflow-x-auto font-mono text-[11px] leading-relaxed text-emerald-300">
-                {JSON.stringify(
-                  {
-                    partner: latestWebhookPayload.partner,
-                    domain: latestWebhookPayload.domain,
-                    domainVerified: latestWebhookPayload.domainVerified,
-                    publicKeyFingerprint:
-                      latestWebhookPayload.publicKeyFingerprint,
-                    credentialHash: latestWebhookPayload.credentialHash,
-                    verificationUrl: latestWebhookPayload.verificationUrl,
-                    piiStoredOnChain: latestWebhookPayload.piiStoredOnChain,
-                  },
-                  null,
-                  2
-                )}
-              </pre>
-            </div>
-
-            {webhookNotice ? (
-              <div className="mt-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200">
-                {webhookNotice}
-              </div>
-            ) : (
-              <div className="mt-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2.5 text-[11px] text-slate-300">
-                Click any of the 6 partner webhook triggers to issue a signed
-                credential directly into the shared ledger for{' '}
-                <span className="font-mono text-cyan-300">/student</span> and{' '}
-                <span className="font-mono text-emerald-300">/recruiter</span>.
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* 6. Verification Activity & Security Audit Feed */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <Activity className="h-5 w-5 text-emerald-400" />
-            <h2 className="text-lg font-bold text-white">
-              Verification Activity &amp; Security Audit Feed
-            </h2>
-          </div>
-          <span className="font-mono text-xs text-slate-400">
-            {auditFeed.length} event(s)
-          </span>
-        </div>
-
-        <div className="mt-4 overflow-x-auto rounded-xl border border-slate-800">
-          <table className="min-w-full divide-y divide-slate-800 text-left text-xs">
-            <thead className="bg-slate-950/90 font-mono text-[11px] uppercase text-slate-400">
-              <tr>
-                <th className="px-4 py-3">Actor</th>
-                <th className="px-4 py-3">Action</th>
-                <th className="px-4 py-3">Target Certificate</th>
-                <th className="px-4 py-3">Timestamp</th>
-                <th className="px-4 py-3">Outcome</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/80 bg-slate-950/40 text-slate-200">
-              {auditFeed.map((entry) => (
-                <tr key={entry.id} className="hover:bg-slate-900/60">
-                  <td className="whitespace-nowrap px-4 py-3 font-medium text-white">
-                    {entry.actor}
-                  </td>
-                  <td className="min-w-[220px] px-4 py-3">{entry.action}</td>
-                  <td className="min-w-[180px] px-4 py-3 font-mono text-[11px] text-cyan-300">
-                    {entry.targetCertificate}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3 font-mono text-[11px] text-slate-400">
-                    {new Date(entry.timestamp).toLocaleString()}
-                  </td>
-                  <td className="whitespace-nowrap px-4 py-3">
-                    <span
-                      className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
-                        entry.outcome === 'SUCCESS'
-                          ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                          : entry.outcome === 'WARNING'
-                            ? 'border-orange-500/40 bg-orange-500/15 text-orange-300'
-                            : entry.outcome === 'ALERT'
-                              ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
-                              : 'border-slate-600/40 bg-slate-800 text-slate-300'
-                      }`}
-                    >
-                      {entry.outcome}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      )}
 
       {/* Register New Issuing Organization Modal */}
       {orgModalOpen && (
