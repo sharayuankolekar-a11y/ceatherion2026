@@ -25,6 +25,7 @@ const schema = z.object({
   AI_PROVIDER_NAME: z.string().default('configured-http-ai'),
   AI_ANALYSIS_TIMEOUT_MS: z.coerce.number().int().positive().max(30_000).default(8_000),
   ISSUER_KEY_ENCRYPTION_KEY: z.string().optional(),
+  ALLOW_UNCONFIGURED_SUPABASE: z.preprocess(v => v === 'true' || v === true, z.boolean()).default(false),
   ISSUER_ORG_SCHEMA_CONFIRMED: z.preprocess(v => v === 'true' || v === true, z.boolean()).default(false),
   ORG_MEMBERSHIP_PROFILE_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('profile_id'),
   ORG_MEMBERSHIP_ORG_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('organization_id'),
@@ -36,7 +37,8 @@ const schema = z.object({
   ORG_APPROVAL_STATUS_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('approval_status'),
   ORG_APPROVAL_APPROVED_VALUE: z.string().default('APPROVED')
 }).superRefine((v, ctx) => {
-  if (v.LEDGER_MODE === 'supabase' && (!v.SUPABASE_URL || !v.SUPABASE_SERVICE_ROLE_KEY))
+  const allowUnconfiguredSupabase = v.NODE_ENV === 'production' && v.ALLOW_UNCONFIGURED_SUPABASE;
+  if (v.LEDGER_MODE === 'supabase' && !allowUnconfiguredSupabase && (!v.SUPABASE_URL || !v.SUPABASE_SERVICE_ROLE_KEY))
     ctx.addIssue({ code: 'custom', message: 'Supabase URL and service role key required for LEDGER_MODE=supabase' });
   if (v.NODE_ENV === 'production' && v.LEDGER_MODE !== 'supabase')
     ctx.addIssue({ code: 'custom', message: 'Production requires LEDGER_MODE=supabase; local ledger storage is development-only' });

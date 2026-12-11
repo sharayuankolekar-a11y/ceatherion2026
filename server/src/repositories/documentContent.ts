@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { supabase } from '../config/supabase.js';
+import { env } from '../config/env.js';
 import type { DuplicateContentIndex } from '../services/fraud-detection/analyze.js';
 
 export class MemoryDocumentContentIndex implements DuplicateContentIndex {
@@ -19,4 +20,4 @@ export class SupabaseDocumentContentIndex implements DuplicateContentIndex {
     if (error && error.code !== '23505') throw new Error('Duplicate content fingerprint persistence failed');
   }
 }
-export const documentContentIndex: DuplicateContentIndex = supabase ? new SupabaseDocumentContentIndex() : new MemoryDocumentContentIndex();
+export const documentContentIndex: DuplicateContentIndex = (supabase || env.NODE_ENV === 'production') ? new SupabaseDocumentContentIndex() : new MemoryDocumentContentIndex();

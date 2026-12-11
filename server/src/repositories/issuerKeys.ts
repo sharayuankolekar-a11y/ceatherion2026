@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { supabase } from '../config/supabase.js';
+import { env } from '../config/env.js';
 
 export interface IssuerKeyRecord { keyId: string; issuerId: string; publicKey: string; status: 'ACTIVE'|'REVOKED'|'DISABLED'; createdAt: string; createdBy?: string; revokedAt?: string }
 export interface IssuerKeyRepository {
@@ -57,6 +58,6 @@ export class SupabaseIssuerKeyRepository implements IssuerKeyRepository {
   }
 }
 
-export const issuerKeyRepository: IssuerKeyRepository = supabase ? new SupabaseIssuerKeyRepository() : new MemoryIssuerKeyRepository();
+export const issuerKeyRepository: IssuerKeyRepository = (supabase || env.NODE_ENV === 'production') ? new SupabaseIssuerKeyRepository() : new MemoryIssuerKeyRepository();
 
 export function newKeyId() { return randomUUID(); }

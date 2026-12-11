@@ -7,6 +7,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   if (err && typeof err === 'object' && 'statusCode' in err && typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode <= 503) return res.status(err.statusCode).json({ error: err instanceof Error ? err.message : 'Authorization failed' });
   const message = err instanceof Error ? err.message : 'Unexpected error';
   if (/exceeds .*limit|too large/i.test(message)) return res.status(413).json({ error: 'Document exceeds configured processing limits' });
+  if (/supabase.*(not configured|required|credentials)/i.test(message)) return res.status(503).json({ error: 'Service unavailable: Supabase backend is not configured' });
   const status = /PDF|file|storage key|unsafe/i.test(message) ? 400 : 500;
   return res.status(status).json({ error: status === 500 && env.NODE_ENV === 'production' ? 'Internal server error' : message, ...(env.NODE_ENV !== 'production' && status === 500 ? { detail: err instanceof Error ? err.stack : undefined } : {}) });
 }
