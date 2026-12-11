@@ -9,16 +9,17 @@ All IDs should be UUIDs unless an existing auth UUID is the primary key. Use `ti
 | Table | Required columns and relationships |
 |---|---|
 | `profiles` | `id uuid PK references auth.users(id)`, `role text` constrained to STUDENT/ISSUER/RECRUITER/SUPER_ADMIN, `created_at timestamptz` |
-| `organizations` | `id uuid PK`, `name text`, `status text`, `created_at timestamptz`; approved organizations map issuer profiles to issuer organizations |
-| `issuer_keys` | `id text PK` (key ID), `issuer_id uuid FK -> profiles.id` or organizations, `public_key text`, `algorithm text` (Ed25519), `status text` (ACTIVE/REVOKED/DISABLED), `created_at timestamptz`, `revoked_at timestamptz nullable` |
-| `certificates` | `id uuid PK`, `owner_id uuid FK -> profiles.id`, `issuer_id uuid nullable FK -> profiles.id/organizations.id`, `storage_key text UNIQUE`, `sha256 char(64)`, `signature text nullable`, `status text`, `created_at timestamptz`, `metadata jsonb` |
+| `organizations` | `id uuid PK`, `name text`, `status text`, `approval_status text`, `created_at timestamptz`; issuer identity is always this `id`. Runtime status values are configurable; proposed defaults are ACTIVE and APPROVED. |
+| `organization_members` | `id uuid PK`, `organization_id uuid FK -> organizations.id`, `profile_id uuid FK -> profiles.id`, `status text`, `role text`, `created_at timestamptz`; active memberships use the configured status. Proposed role values: OWNER, ADMIN, ISSUER. Unique active `(organization_id, profile_id)` recommended. |
+| `issuer_keys` | `id text PK` (key ID), `issuer_id uuid FK -> organizations.id`, `created_by uuid FK -> profiles.id`, `public_key text`, `algorithm text` (Ed25519), `status text` (ACTIVE/REVOKED/DISABLED), `created_at timestamptz`, `revoked_at timestamptz nullable` |
+| `certificates` | `id uuid PK`, `owner_id uuid FK -> profiles.id`, `issuer_id uuid nullable FK -> organizations.id`, `created_by uuid nullable FK -> profiles.id`, `storage_key text UNIQUE`, `sha256 char(64)`, `signature text nullable`, `status text`, `created_at timestamptz`, `metadata jsonb` |
 | `certificate_hashes` | `id uuid PK`, `certificate_id uuid FK -> certificates.id`, `sha256 char(64)`, `created_at timestamptz`; unique index on `sha256` if duplicate fingerprints are globally disallowed |
 | `document_content_fingerprints` | `id uuid PK`, `certificate_id uuid FK -> certificates.id`, `text_fingerprint char(64)`, `created_at timestamptz`; unique index on `(text_fingerprint, certificate_id)`. Persist only normalized-text hashes, never extracted document text. |
 | `signature_records` | `id uuid PK`, `certificate_id uuid FK`, `issuer_key_id text FK -> issuer_keys.id`, `signature text`, `signed_payload jsonb`, `signed_payload_hash char(64)`, `created_at timestamptz` |
 | `certificate_shares` | `id uuid PK`, `certificate_id uuid FK`, `owner_id uuid FK`, `shared_with uuid FK -> profiles.id`, `created_at timestamptz`, `expires_at timestamptz NOT NULL`, `revoked_at timestamptz nullable`; unique active share per pair |
 | `verification_records` | `id uuid PK`, `certificate_id uuid FK nullable`, `actor_id uuid FK nullable`, `result jsonb`, `created_at timestamptz` |
 | `blockchain_records` | `id uuid PK` (block ID), `block_index bigint UNIQUE`, `transaction_id text UNIQUE` (`GENESIS` or UUID), `certificate_id uuid FK nullable` (null only for genesis), `fingerprint char(64)`, `issuer_id uuid nullable`, `event_type text`, `timestamp timestamptz`, `previous_hash char(64)`, `block_hash char(64)`; each row is both the ledger block and its transaction record |
-| `certificate_revocations` | `id uuid PK`, `certificate_id uuid FK`, `issuer_id uuid FK`, `reason text nullable`, `revoked_at timestamptz`, `created_by uuid FK -> profiles.id` |
+| `certificate_revocations` | `id uuid PK`, `certificate_id uuid FK`, `issuer_id uuid FK -> organizations.id`, `reason text nullable`, `revoked_at timestamptz`, `created_by uuid FK -> profiles.id` |
 | `audit_logs` | `id uuid PK`, `actor_id uuid nullable FK -> profiles.id`, `action text`, `target_id text nullable`, `timestamp timestamptz`, `outcome text`, `metadata jsonb`; insert-only for app roles |
 
 ## Indexes
@@ -39,6 +40,12 @@ Add indexes for certificates `(owner_id, created_at desc)`, `(issuer_id, created
 ## Storage and backend integration
 
 Create a private bucket named by `SUPABASE_STORAGE_BUCKET` (default `certificates-private`). Store PDFs under opaque server-generated UUID `.pdf` keys. Persist only that key and hash in PostgreSQL. Never return bucket URLs. The backend uses server-side service credentials for controlled operations and verifies each actor's permissions in application logic; RLS remains a second enforcement layer.
+
+## Issuer organization authorization contract
+
+The available schema notes did not define membership columns, approval fields, or enum values. The organization adapter therefore requires explicit confirmation before issuer operations are enabled in production (`ISSUER_ORG_SCHEMA_CONFIRMED=true`). It expects `organization_members(profile_id, organization_id, status, role)` and `organizations(id, status, approval_status)` by default, with column names and active/approved status values configurable through `ORG_*` environment variables. Missing fields, query failures, unknown statuses, or unconfirmed mapping fail closed. Shravya must confirm actual names and values before enabling the flag.
+
+Proposed membership permissions: `OWNER` and `ADMIN` may register, rotate, and revoke keys; sign, revoke, and reissue certificates. `ISSUER` may read and sign. Only active memberships in organizations that are both approved and active authorize these operations. If a profile has more than one active organization membership, it must send `X-Organization-Id` (or a matching `organizationId` body/query field); conflicting selections are rejected. The selected ID is only a selector and is always checked against membership. The authenticated profile ID remains the audit actor and `created_by` value.
 
 ### Atomic ledger append RPC
 

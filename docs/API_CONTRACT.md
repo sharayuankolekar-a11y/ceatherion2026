@@ -2,6 +2,8 @@
 
 Base path: `/api`. Except for health, endpoints require `Authorization: Bearer <Supabase access token>`. JSON errors are `{ "error": "..." }`. Multipart uploads use form field `file`. PDF upload cap comes from `MAX_FILE_SIZE_MB`.
 
+Issuer identity is `organizations.id`. Issuer routes require an active `organization_members` row for the authenticated `profiles.id`, an approved and active organization, and an operation-appropriate membership role. Supply `X-Organization-Id` when selecting an organization (or `organizationId` in JSON/query); it is validated against membership. Selection is mandatory when a profile has multiple active organization memberships. The user profile ID remains the audit actor.
+
 | Method and path | Roles | Request | Response |
 |---|---|---|---|
 | `GET /health` | Public | — | `{status,storage,ledger,timestamp}` |
@@ -17,24 +19,24 @@ Base path: `/api`. Except for health, endpoints require `Authorization: Bearer <
 | `POST /verification/hash` | Authenticated | `multipart file` | `{sha256}`; only computes a fingerprint |
 | `POST /verification/:id` | Owner, issuing issuer, admin, or explicitly shared recruiter | Optional `multipart file`; omitted means stored PDF | Report with separate integrity, signature, issuer, ledger, revocation, and risk fields |
 | `GET /verification/:id/report` | Same as above | — | Current reference and ledger report; does not assert an uploaded-document match |
-| `POST /issuers/register-key` | ISSUER, SUPER_ADMIN | `{keyId,publicKey,proof}` (PEM public key and base64 possession proof) | `201 {keyId,status,createdAt}`; proof binds issuer ID and key ID; private key is never sent |
-| `POST /issuers/rotate-key` | ISSUER, SUPER_ADMIN | `{keyId,publicKey,proof}` | `201 {keyId,status,createdAt}`; previous active issuer keys are revoked before new key activation |
-| `POST /issuers/keys/:keyId/revoke` | Owning ISSUER or SUPER_ADMIN | — | `{keyId,status:REVOKED}` |
-| `POST /issuers/:certificateId/sign` | Issuing ISSUER, SUPER_ADMIN | — | `201 {certificateId,keyId,signature,algorithm}`; issuer private key is retrieved from configured key provider, never supplied by client |
-| `POST /issuers/verify-signature` | Authenticated | `{certificateId,keyId?}` | `{status,keyId}`: SIGNATURE_VALID, SIGNATURE_INVALID, UNSIGNED, UNKNOWN_ISSUER, or KEY_REVOKED; compares current canonical certificate fields with the signed payload |
-| `POST /issuers/:id/revoke-certificate` | Issuing ISSUER or SUPER_ADMIN | Optional `{reason}` | `{certificateId,status}` |
-| `POST /issuers/:id/reissue` | Issuing ISSUER or SUPER_ADMIN | `multipart file` | `201 {id,previousCertificateId,sha256,status,createdAt}`; existing signatures remain historical |
-| `GET /blockchain/chain` | ISSUER, RECRUITER, SUPER_ADMIN | — | `{mode,persistence,blocks}`; states local file or configured Supabase adapter |
-| `GET /blockchain/verify` | ISSUER, RECRUITER, SUPER_ADMIN | — | `{valid,errors,checkedBlocks,firstInvalidIndex?}`; validates the full chain and local head checkpoint |
-| `GET /blockchain/certificate/:id/history` | ISSUER, shared RECRUITER, SUPER_ADMIN | — | Array of matching blocks in ledger order |
+| `POST /issuers/register-key` | Approved organization OWNER/ADMIN membership | `{keyId,publicKey,proof,organizationId?}` | `201 {keyId,status,createdAt}`; proof binds `organizations.id` and key ID; private key is never sent |
+| `POST /issuers/rotate-key` | Approved organization OWNER/ADMIN membership | `{keyId,publicKey,proof,organizationId?}` | `201 {keyId,status,createdAt}`; organization-scoped atomic RPC is required in Supabase |
+| `POST /issuers/keys/:keyId/revoke` | Owning organization OWNER/ADMIN membership | optional `organizationId` selector | `{keyId,status:REVOKED}` |
+| `POST /issuers/:certificateId/sign` | Certificate organization OWNER/ADMIN/ISSUER membership | optional `organizationId` selector | `201 {certificateId,keyId,signature,algorithm}`; selected organization must own certificate and key |
+| `POST /issuers/verify-signature` | Certificate owner, its issuer organization member, active shared recruiter, SUPER_ADMIN | `{certificateId,keyId?}` | `{status,keyId}`: SIGNATURE_VALID, SIGNATURE_INVALID, UNSIGNED, UNKNOWN_ISSUER, or KEY_REVOKED; compares current canonical certificate fields with the signed payload |
+| `POST /issuers/:id/revoke-certificate` | Certificate organization OWNER/ADMIN membership | Optional `{reason,organizationId?}` | `{certificateId,status}`; `created_by` and audit actor use authenticated profile ID |
+| `POST /issuers/:id/reissue` | Certificate organization OWNER/ADMIN membership | `multipart file`, optional `organizationId` field or header | `201 {id,previousCertificateId,sha256,status,createdAt}`; issuer ID remains organization ID and creator is actor profile |
+| `GET /blockchain/chain` | ISSUER member of selected organization, SUPER_ADMIN | `X-Organization-Id` when multi-organization | `{mode,persistence,blocks}`; issuer responses include only blocks for the selected organization |
+| `GET /blockchain/verify` | ISSUER organization member, SUPER_ADMIN | `X-Organization-Id` when multi-organization | `{valid,errors,checkedBlocks,firstInvalidIndex?}`; validates the full chain and local head checkpoint |
+| `GET /blockchain/certificate/:id/history` | Owning issuer organization member, shared RECRUITER, SUPER_ADMIN | `X-Organization-Id` when multi-organization | Array of matching blocks in ledger order |
 | `GET /audit/logs?limit=100` | SUPER_ADMIN | — | Newest-first audit event array |
 
-Verification results never collapse to an overall VERIFIED value. `INTEGRITY_VERIFIED` means byte equality with the registered hash only. Signature and issuer trust require a registered active issuer key. Metadata anomalies are heuristics, not proof of fraud. Upload role is STUDENT; issuer signing/issuance workflow awaits approved organization schema and key management policy.
+Verification results never collapse to an overall VERIFIED value. `INTEGRITY_VERIFIED` means byte equality with the registered hash only. Signature and issuer trust require a registered active issuer key. Metadata anomalies are heuristics, not proof of fraud. Upload role is STUDENT. Issuer authorization fails closed until `ISSUER_ORG_SCHEMA_CONFIRMED=true` and the schema mapping is confirmed by the database owner.
 
 ## Ed25519 signature flow
 
-1. Generate a local demo key with `npm run keygen -- <issuer-profile-uuid> [keyId]`. It writes only AES-256-GCM ciphertext to the ignored `.keys/` directory and prints the public key and one-time proof. Set `ISSUER_KEY_ENCRYPTION_KEY` first.
-2. Register with `{ "keyId": "issuer-2026-a", "publicKey": "-----BEGIN PUBLIC KEY-----...", "proof": "base64-signature" }`. The proof signs `CERTISHIELD-ISSUER-KEY-REGISTRATION\n<keyId>\n<authenticated issuer ID>`. The API verifies proof and matching locally protected private key before registration.
+1. Generate a local demo key with `npm run keygen -- <organization-uuid> [keyId]`. It writes only AES-256-GCM ciphertext to the ignored `.keys/` directory and prints the public key and one-time proof. Set `ISSUER_KEY_ENCRYPTION_KEY` first.
+2. Register with `{ "keyId": "issuer-2026-a", "publicKey": "-----BEGIN PUBLIC KEY-----...", "proof": "base64-signature", "organizationId": "<org UUID>" }` or the `X-Organization-Id` header. The proof signs `CERTISHIELD-ISSUER-KEY-REGISTRATION\n<keyId>\n<authenticated organization ID>`. The API verifies proof and matching locally protected private key before registration.
 3. Sign an issued certificate with `POST /api/issuers/<certificateId>/sign`. The canonical record includes `id`, `sha256`, `issuerId`, `ownerId`, `createdAt`, and `metadata`; object keys are sorted recursively before signing.
 4. Verify with `{ "certificateId": "<id>" }` or include `keyId` to select a historical signature. Current record fields must equal the stored signed payload. A changed record fails verification; unknown or revoked keys have distinct states.
 

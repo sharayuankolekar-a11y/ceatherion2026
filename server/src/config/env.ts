@@ -24,7 +24,17 @@ const schema = z.object({
   AI_ANALYSIS_API_KEY: z.string().optional(),
   AI_PROVIDER_NAME: z.string().default('configured-http-ai'),
   AI_ANALYSIS_TIMEOUT_MS: z.coerce.number().int().positive().max(30_000).default(8_000),
-  ISSUER_KEY_ENCRYPTION_KEY: z.string().optional()
+  ISSUER_KEY_ENCRYPTION_KEY: z.string().optional(),
+  ISSUER_ORG_SCHEMA_CONFIRMED: z.preprocess(v => v === 'true' || v === true, z.boolean()).default(false),
+  ORG_MEMBERSHIP_PROFILE_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('profile_id'),
+  ORG_MEMBERSHIP_ORG_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('organization_id'),
+  ORG_MEMBERSHIP_STATUS_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('status'),
+  ORG_MEMBERSHIP_ROLE_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('role'),
+  ORG_MEMBERSHIP_ACTIVE_VALUE: z.string().default('ACTIVE'),
+  ORG_STATUS_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('status'),
+  ORG_STATUS_ACTIVE_VALUE: z.string().default('ACTIVE'),
+  ORG_APPROVAL_STATUS_COLUMN: z.string().regex(/^[a-z_][a-z0-9_]*$/).default('approval_status'),
+  ORG_APPROVAL_APPROVED_VALUE: z.string().default('APPROVED')
 }).superRefine((v, ctx) => {
   if (v.LEDGER_MODE === 'supabase' && (!v.SUPABASE_URL || !v.SUPABASE_SERVICE_ROLE_KEY))
     ctx.addIssue({ code: 'custom', message: 'Supabase URL and service role key required for LEDGER_MODE=supabase' });

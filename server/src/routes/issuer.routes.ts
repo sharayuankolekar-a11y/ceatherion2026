@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { createHash, createPublicKey } from 'node:crypto';
 import { authenticateUser } from '../middleware/authenticate.js';
-import { authorizeRole } from '../middleware/authorize.js';
 import { canonicalCertificate, validateIssuerTrust, verifyKeyRegistrationProof } from '../services/signatures/ed25519.js';
 import { privateKeyProvider, issuerSigningProvider } from '../services/signatures/keyVault.js';
 import { issuerKeyRepository } from '../repositories/issuerKeys.js';
@@ -13,6 +12,8 @@ import { pdfUpload, validatePdfBuffer } from '../middleware/uploadSecurity.js';
 import { uploadCertificate } from '../services/storage/storage.js';
 import { generateFileHash } from '../services/hashing/hash.js';
 import { randomUUID } from 'node:crypto';
+import { getOrganizationSelection, resolveIssuerAuthorization } from '../services/authorization/issuerOrganizations.js';
+import { certificateAccessAllowed } from '../middleware/authorize.js';
 
 export const issuerRouter = Router(); issuerRouter.use(authenticateUser);
 const validPublicKey = (value: unknown): value is string => {
@@ -28,55 +29,61 @@ async function requireLocalPrivateKeyMatch(keyId: string, publicKey: string) {
   } finally { privateKey.fill(0); }
 }
 
-issuerRouter.post('/register-key', authorizeRole('ISSUER','SUPER_ADMIN'), async (req, res, next) => {
+issuerRouter.post('/register-key', async (req, res, next) => {
   try {
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'REGISTER_KEY', getOrganizationSelection(req));
     const { keyId, publicKey, proof } = req.body as { keyId?: string; publicKey?: string; proof?: string };
     if (typeof keyId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(keyId)) return res.status(400).json({ error: 'A safe keyId is required' });
     if (!validPublicKey(publicKey)) return res.status(400).json({ error: 'A valid Ed25519 PEM publicKey is required' });
-    if (!verifyKeyRegistrationProof(keyId, req.user!.id, publicKey, proof ?? '')) return res.status(400).json({ error: 'Public key proof of possession is invalid' });
+    if (!verifyKeyRegistrationProof(keyId, authorization.organization.id, publicKey, proof ?? '')) return res.status(400).json({ error: 'Public key proof of possession is invalid for this organization' });
     if (process.env.NODE_ENV !== 'production') await requireLocalPrivateKeyMatch(keyId, publicKey);
-    const result = await issuerKeyRepository.register({ keyId, issuerId: req.user!.id, publicKey });
-    await createAuditLog({ actorId: req.user!.id, action: 'ISSUER_KEY_REGISTER', targetId: keyId, outcome: 'SUCCESS' });
+    const result = await issuerKeyRepository.register({ keyId, issuerId: authorization.organization.id, publicKey, createdBy: req.user!.id });
+    await createAuditLog({ actorId: req.user!.id, action: 'ISSUER_KEY_REGISTER', targetId: keyId, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id } });
     return res.status(201).json({ keyId: result.keyId, status: result.status, createdAt: result.createdAt });
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/rotate-key', authorizeRole('ISSUER','SUPER_ADMIN'), async (req, res, next) => {
+issuerRouter.post('/rotate-key', async (req, res, next) => {
   try {
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'ROTATE_KEY', getOrganizationSelection(req));
     const { keyId, publicKey, proof } = req.body as { keyId?: string; publicKey?: string; proof?: string };
     if (typeof keyId !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(keyId)) return res.status(400).json({ error: 'A safe keyId is required' });
     if (!validPublicKey(publicKey)) return res.status(400).json({ error: 'A valid Ed25519 PEM publicKey is required' });
-    if (!verifyKeyRegistrationProof(keyId, req.user!.id, publicKey, proof ?? '')) return res.status(400).json({ error: 'Public key proof of possession is invalid' });
+    if (!verifyKeyRegistrationProof(keyId, authorization.organization.id, publicKey, proof ?? '')) return res.status(400).json({ error: 'Public key proof of possession is invalid for this organization' });
     if (process.env.NODE_ENV !== 'production') await requireLocalPrivateKeyMatch(keyId, publicKey);
-    const result = await issuerKeyRepository.rotate(req.user!.id, { keyId, publicKey });
-    await createAuditLog({ actorId: req.user!.id, action: 'ISSUER_KEY_ROTATE', targetId: keyId, outcome: 'SUCCESS' });
+    const result = await issuerKeyRepository.rotate(authorization.organization.id, { keyId, publicKey, createdBy: req.user!.id });
+    await createAuditLog({ actorId: req.user!.id, action: 'ISSUER_KEY_ROTATE', targetId: keyId, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id } });
     return res.status(201).json({ keyId: result.keyId, status: result.status, createdAt: result.createdAt });
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/keys/:keyId/revoke', authorizeRole('ISSUER','SUPER_ADMIN'), async (req, res, next) => {
+issuerRouter.post('/keys/:keyId/revoke', async (req, res, next) => {
   try {
     const key = await issuerKeyRepository.get(req.params.keyId as string);
     if (!key) return res.status(404).json({ error: 'Issuer key not found' });
-    if (req.user!.role !== 'SUPER_ADMIN' && key.issuerId !== req.user!.id) return res.status(403).json({ error: 'Cannot revoke another issuer’s key' });
-    const revoked = await issuerKeyRepository.revoke(key.keyId, key.issuerId);
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'REVOKE_KEY', getOrganizationSelection(req));
+    if (key.issuerId !== authorization.organization.id) return res.status(403).json({ error: 'Cannot revoke a key belonging to another organization' });
+    const revoked = await issuerKeyRepository.revoke(key.keyId, authorization.organization.id);
     if (!revoked) return res.status(409).json({ error: 'Issuer key is not active' });
-    await createAuditLog({ actorId: req.user!.id, action: 'ISSUER_KEY_REVOKE', targetId: key.keyId, outcome: 'SUCCESS' });
+    await createAuditLog({ actorId: req.user!.id, action: 'ISSUER_KEY_REVOKE', targetId: key.keyId, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id } });
     return res.json({ keyId: key.keyId, status: 'REVOKED' });
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/:id/sign', authorizeRole('ISSUER','SUPER_ADMIN'), async (req, res, next) => {
+issuerRouter.post('/:id/sign', async (req, res, next) => {
   try {
-    const certificate = await certificateRepository.get(req.params.id as string);
-    if (!certificate) return res.status(404).json({ error: 'Certificate not found' });
-    if (req.user!.role !== 'SUPER_ADMIN' && certificate.issuerId !== req.user!.id) return res.status(403).json({ error: 'Only the issuing organization may sign this certificate' });
-    const key = await issuerKeyRepository.getActiveForIssuer(req.user!.role === 'SUPER_ADMIN' ? certificate.issuerId ?? '' : req.user!.id);
+    const storedCertificate = await certificateRepository.get(req.params.id as string);
+    if (!storedCertificate) return res.status(404).json({ error: 'Certificate not found' });
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'SIGN', getOrganizationSelection(req));
+    if (storedCertificate.issuerId && storedCertificate.issuerId !== authorization.organization.id) return res.status(403).json({ error: 'Certificate is issued by another organization' });
+    const certificate = storedCertificate.issuerId ? storedCertificate : await certificateRepository.assignIssuer(storedCertificate.id, authorization.organization.id, req.user!.id);
+    if (!certificate) return res.status(409).json({ error: 'Certificate issuer assignment conflicted with another issuer' });
+    const key = await issuerKeyRepository.getActiveForIssuer(authorization.organization.id);
     if (!key) return res.status(409).json({ error: 'No active issuer signing key is registered' });
     const payload = signedFields(certificate);
     const signature = await issuerSigningProvider.sign(key.keyId, canonicalCertificate(payload));
     await signatureRepository.save({ certificateId: certificate.id, keyId: key.keyId, signature, signedPayload: payload, signedPayloadHash: createHash('sha256').update(canonicalCertificate(payload)).digest('hex'), signedAt: new Date().toISOString() });
-    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_SIGN', targetId: certificate.id, outcome: 'SUCCESS', metadata: { keyId: key.keyId } });
+    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_SIGN', targetId: certificate.id, outcome: 'SUCCESS', metadata: { keyId: key.keyId, issuerOrganizationId: authorization.organization.id } });
     return res.status(201).json({ certificateId: certificate.id, keyId: key.keyId, signature, algorithm: 'Ed25519' });
   } catch (e) { next(e); }
 });
@@ -87,6 +94,7 @@ issuerRouter.post('/verify-signature', async (req, res, next) => {
     if (typeof certificateId !== 'string' || !certificateId) return res.status(400).json({ error: 'certificateId is required' });
     const certificate = await certificateRepository.get(certificateId);
     if (!certificate) return res.status(404).json({ error: 'Certificate not found' });
+    if (!req.user || !await certificateAccessAllowed(req, req.user, certificate)) return res.status(403).json({ error: 'Certificate access denied' });
     const signature = await signatureRepository.get(certificateId, keyId);
     if (!signature) return res.json({ status: 'UNSIGNED' });
     const key = await issuerKeyRepository.get(keyId ?? signature.keyId);
@@ -99,34 +107,36 @@ issuerRouter.post('/verify-signature', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/:id/revoke-certificate', authorizeRole('ISSUER','SUPER_ADMIN'), async (req, res, next) => {
+issuerRouter.post('/:id/revoke-certificate', async (req, res, next) => {
   try {
     const cert = await certificateRepository.get(req.params.id as string); if (!cert) return res.status(404).json({ error: 'Certificate not found' });
-    if (req.user!.role !== 'SUPER_ADMIN' && cert.issuerId !== req.user!.id) return res.status(403).json({ error: 'Only the issuing organization may revoke this certificate' });
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'REVOKE_CERTIFICATE', getOrganizationSelection(req));
+    if (!cert.issuerId || cert.issuerId !== authorization.organization.id) return res.status(403).json({ error: 'Certificate is not owned by the selected issuer organization' });
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
     const updated = await certificateRepository.setStatus(cert.id, 'REVOKED'); if (!updated) return res.status(404).json({ error: 'Certificate not found' });
     await ledgerRepository.add({ certificateId: cert.id, fingerprint: cert.sha256, issuerRef: cert.issuerId, eventType: 'CERTIFICATE_REVOKED' });
     const { supabase } = await import('../config/supabase.js');
-    if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: cert.id, issuer_id: cert.issuerId ?? req.user!.id, reason: reason || null, revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Certificate revoked but revocation record persistence failed; reconcile from audit and ledger'); }
+    if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: cert.id, issuer_id: authorization.organization.id, reason: reason || null, revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Certificate revoked but revocation record persistence failed; reconcile from audit and ledger'); }
     else if (process.env.NODE_ENV === 'production') throw new Error('Certificate revoked but Supabase revocation persistence is unavailable');
-    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REVOKE', targetId: cert.id, outcome: 'SUCCESS', metadata: { reason: reason || undefined } }); return res.json({ certificateId: cert.id, status: 'REVOKED', reason: reason || null });
+    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REVOKE', targetId: cert.id, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id, reason: reason || undefined } }); return res.json({ certificateId: cert.id, status: 'REVOKED', reason: reason || null });
   } catch (e) { next(e); }
 });
 
-issuerRouter.post('/:id/reissue', authorizeRole('ISSUER','SUPER_ADMIN'), pdfUpload.single('file'), async (req, res, next) => {
+issuerRouter.post('/:id/reissue', pdfUpload.single('file'), async (req, res, next) => {
   try {
     const previous = await certificateRepository.get(req.params.id as string); if (!previous) return res.status(404).json({ error: 'Certificate not found' });
-    if (req.user!.role !== 'SUPER_ADMIN' && previous.issuerId !== req.user!.id) return res.status(403).json({ error: 'Only the issuing organization may reissue this certificate' });
+    const authorization = await resolveIssuerAuthorization(req.user!.id, 'REISSUE', getOrganizationSelection(req));
+    if (!previous.issuerId || previous.issuerId !== authorization.organization.id) return res.status(403).json({ error: 'Certificate is not owned by the selected issuer organization' });
     if (!req.file) return res.status(400).json({ error: 'Replacement PDF file field is required' }); validatePdfBuffer(req.file.buffer);
     const sha256 = generateFileHash(req.file.buffer); const stored = await uploadCertificate(req.file.buffer);
-    const replacement = { id: randomUUID(), ownerId: previous.ownerId, issuerId: previous.issuerId ?? req.user!.id, storageKey: stored.storageKey, sha256, status: 'ACTIVE' as const, createdAt: new Date().toISOString(), metadata: { ...(previous.metadata ?? {}), previousCertificateId: previous.id } };
+    const replacement = { id: randomUUID(), ownerId: previous.ownerId, issuerId: authorization.organization.id, createdBy: req.user!.id, storageKey: stored.storageKey, sha256, status: 'ACTIVE' as const, createdAt: new Date().toISOString(), metadata: { ...(previous.metadata ?? {}), previousCertificateId: previous.id } };
     await certificateRepository.create(replacement);
     await certificateRepository.setStatus(previous.id, 'REVOKED');
     await ledgerRepository.add({ certificateId: previous.id, fingerprint: previous.sha256, issuerRef: previous.issuerId, eventType: 'CERTIFICATE_REVOKED' });
     await ledgerRepository.add({ certificateId: replacement.id, fingerprint: sha256, issuerRef: replacement.issuerId, eventType: 'CERTIFICATE_REISSUED' });
     const { supabase } = await import('../config/supabase.js');
-    if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: previous.id, issuer_id: previous.issuerId ?? req.user!.id, reason: 'Reissued', revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Replacement issued but revocation record persistence failed; reconcile from ledger'); }
-    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REISSUE', targetId: replacement.id, outcome: 'SUCCESS', metadata: { previousCertificateId: previous.id, sha256 } });
+    if (supabase) { const { error } = await supabase.from('certificate_revocations').insert({ id: randomUUID(), certificate_id: previous.id, issuer_id: authorization.organization.id, reason: 'Reissued', revoked_at: new Date().toISOString(), created_by: req.user!.id }); if (error) throw new Error('Replacement issued but revocation record persistence failed; reconcile from ledger'); }
+    await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_REISSUE', targetId: replacement.id, outcome: 'SUCCESS', metadata: { issuerOrganizationId: authorization.organization.id, previousCertificateId: previous.id, sha256 } });
     return res.status(201).json({ id: replacement.id, previousCertificateId: previous.id, sha256, status: replacement.status, createdAt: replacement.createdAt });
   } catch (e) { next(e); }
 });

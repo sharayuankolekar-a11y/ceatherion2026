@@ -43,19 +43,19 @@ grant execute on function public.grant_certificate_share(uuid, uuid, uuid, uuid,
 -- Key rotation must happen as one transaction; the application calls this RPC instead
 -- of revoking one key and inserting another in separate requests.
 create or replace function public.rotate_issuer_key(
-  p_key_id text, p_issuer_id uuid, p_public_key text
+  p_key_id text, p_issuer_id uuid, p_public_key text, p_created_by uuid
 ) returns setof public.issuer_keys
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   perform pg_advisory_xact_lock(hashtextextended(p_issuer_id::text, 1));
   update public.issuer_keys set status = 'REVOKED', revoked_at = now()
     where issuer_id = p_issuer_id and status = 'ACTIVE';
-  return query insert into public.issuer_keys (id, issuer_id, public_key, algorithm, status, created_at)
-    values (p_key_id, p_issuer_id, p_public_key, 'Ed25519', 'ACTIVE', now()) returning *;
+  return query insert into public.issuer_keys (id, issuer_id, public_key, algorithm, status, created_at, created_by)
+    values (p_key_id, p_issuer_id, p_public_key, 'Ed25519', 'ACTIVE', now(), p_created_by) returning *;
 end $$;
 
-revoke all on function public.rotate_issuer_key(text, uuid, text) from public, anon, authenticated;
-grant execute on function public.rotate_issuer_key(text, uuid, text) to service_role;
+revoke all on function public.rotate_issuer_key(text, uuid, text, uuid) from public, anon, authenticated;
+grant execute on function public.rotate_issuer_key(text, uuid, text, uuid) to service_role;
 
 -- Canonical serializer matching the backend's recursively sorted JSON.stringify payload.
 create or replace function public.certishield_canonical_jsonb(p_value jsonb) returns text

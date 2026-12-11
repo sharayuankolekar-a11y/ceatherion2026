@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 export function notFound(_req: Request, res: Response) { res.status(404).json({ error: 'Route not found' }); }
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof multer.MulterError) return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File exceeds configured size limit' : 'Upload rejected' });
+  if (err && typeof err === 'object' && 'statusCode' in err && typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode <= 503) return res.status(err.statusCode).json({ error: err instanceof Error ? err.message : 'Authorization failed' });
   const message = err instanceof Error ? err.message : 'Unexpected error';
   if (/exceeds .*limit|too large/i.test(message)) return res.status(413).json({ error: 'Document exceeds configured processing limits' });
   const status = /PDF|file|storage key|unsafe/i.test(message) ? 400 : 500;

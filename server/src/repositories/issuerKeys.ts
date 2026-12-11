@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { supabase } from '../config/supabase.js';
 
-export interface IssuerKeyRecord { keyId: string; issuerId: string; publicKey: string; status: 'ACTIVE'|'REVOKED'|'DISABLED'; createdAt: string; revokedAt?: string }
+export interface IssuerKeyRecord { keyId: string; issuerId: string; publicKey: string; status: 'ACTIVE'|'REVOKED'|'DISABLED'; createdAt: string; createdBy?: string; revokedAt?: string }
 export interface IssuerKeyRepository {
   register(input: Omit<IssuerKeyRecord, 'createdAt'|'status'>): Promise<IssuerKeyRecord>;
   get(keyId: string): Promise<IssuerKeyRecord | undefined>;
@@ -29,7 +29,7 @@ export class SupabaseIssuerKeyRepository implements IssuerKeyRepository {
   async register(input: Omit<IssuerKeyRecord, 'createdAt'|'status'>) {
     if (!supabase) throw new Error('Supabase is not configured');
     const record = { ...input, status: 'ACTIVE' as const, createdAt: new Date().toISOString() };
-    const { error } = await supabase.from('issuer_keys').insert({ id: record.keyId, issuer_id: record.issuerId, public_key: record.publicKey, algorithm: 'Ed25519', status: record.status, created_at: record.createdAt });
+    const { error } = await supabase.from('issuer_keys').insert({ id: record.keyId, issuer_id: record.issuerId, public_key: record.publicKey, algorithm: 'Ed25519', status: record.status, created_at: record.createdAt, ...(record.createdBy ? { created_by: record.createdBy } : {}) });
     if (error) throw new Error(`Issuer key registration failed: ${error.message}`); return record;
   }
   async get(keyId: string) {
@@ -49,7 +49,7 @@ export class SupabaseIssuerKeyRepository implements IssuerKeyRepository {
   }
   async rotate(issuerId: string, input: Omit<IssuerKeyRecord, 'createdAt'|'status'|'issuerId'>) {
     if (!supabase) throw new Error('Supabase is not configured');
-    const { data, error } = await supabase.rpc('rotate_issuer_key', { p_key_id: input.keyId, p_issuer_id: issuerId, p_public_key: input.publicKey });
+    const { data, error } = await supabase.rpc('rotate_issuer_key', { p_key_id: input.keyId, p_issuer_id: issuerId, p_public_key: input.publicKey, p_created_by: input.createdBy ?? null });
     if (error) throw new Error(`Atomic issuer key rotation failed: ${error.message}`);
     const row = Array.isArray(data) ? data[0] : data;
     if (!row) throw new Error('Issuer key rotation returned no active key');

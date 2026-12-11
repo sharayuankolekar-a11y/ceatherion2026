@@ -23,6 +23,8 @@ Supabase repository adapters already cover certificates, issuer keys, signatures
 
 The Supabase storage adapter uses a private bucket and does not expose bucket URLs. Supabase Auth, schema compatibility, RLS, RPCs, private bucket policies, and actual credential-backed persistence have not been integration-tested. Do not set production deployment status based on mock/local tests. Schema changes are proposals only for Shravya; do not apply them without her review.
 
+Issuer authorization now uses `organizations.id` for certificate/key issuer references and `organization_members` to resolve the authenticated profile. Membership status, organization active/approval values, and column names are configurable; the adapter fails closed until the schema mapping is confirmed. Multi-organization actors must explicitly select a membership. `OWNER`/`ADMIN` may manage keys and certificate lifecycle; `ISSUER` may read/sign. The exact expected contract is documented in `BACKEND_DATABASE_CONTRACT.md`.
+
 Current repository gaps still requiring schema-owner implementation or follow-up include persistent verification history, organization approval/management, atomic certificate-revocation plus ledger recording, reissuance transaction handling, and durable out-of-process local adapters. Certificate/issuer/signature local adapters remain process-memory only. The local ledger lock coordinates only one process; local head checkpoint is not independently protected against rewriting both ledger files.
 
 ## Security review notes

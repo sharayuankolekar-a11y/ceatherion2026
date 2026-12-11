@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { pdfUpload, validatePdfBuffer } from '../middleware/uploadSecurity.js';
 import { authenticateUser } from '../middleware/authenticate.js';
 import { authorizeCertificateOwnership, authorizeRole } from '../middleware/authorize.js';
+import { getOrganizationSelection, listAuthorizedIssuerOrganizations } from '../services/authorization/issuerOrganizations.js';
 import { generateFileHash, findDuplicateHash } from '../services/hashing/hash.js';
 import { uploadCertificate, retrieveCertificate, deleteCertificate } from '../services/storage/storage.js';
 import { certificateRepository } from '../repositories/certificates.js';
@@ -16,12 +17,12 @@ export const certificateRouter = Router();
 certificateRouter.use(authenticateUser);
 certificateRouter.post('/upload', authorizeRole('STUDENT'), pdfUpload.single('file'), async (req, res, next) => {
   try { if (!req.file) return res.status(400).json({ error: 'PDF file field is required' }); validatePdfBuffer(req.file.buffer); const hash = generateFileHash(req.file.buffer); const all = await certificateRepository.list(); if (findDuplicateHash(hash, all.map(c => c.sha256))) return res.status(409).json({ error: 'A certificate with this fingerprint already exists', sha256: hash });
-    const stored = await uploadCertificate(req.file.buffer); const record = { id: randomUUID(), ownerId: req.user!.id, storageKey: stored.storageKey, sha256: hash, status: 'ACTIVE' as const, createdAt: new Date().toISOString() }; await certificateRepository.create(record);
+    const stored = await uploadCertificate(req.file.buffer); const record = { id: randomUUID(), ownerId: req.user!.id, createdBy: req.user!.id, storageKey: stored.storageKey, sha256: hash, status: 'ACTIVE' as const, createdAt: new Date().toISOString() }; await certificateRepository.create(record);
     await ledgerRepository.add({ certificateId: record.id, fingerprint: hash, eventType: 'CERTIFICATE_REGISTERED' }); await createAuditLog({ actorId: req.user!.id, action: 'CERTIFICATE_UPLOAD', targetId: record.id, outcome: 'SUCCESS', metadata: { sha256: hash, storage: stored.storage } });
     return res.status(201).json({ id: record.id, sha256: hash, status: record.status, createdAt: record.createdAt });
   } catch (e) { next(e); }
 });
-certificateRouter.get('/', async (req, res, next) => { try { const rows = await certificateRepository.list(); const visible = req.user!.role === 'SUPER_ADMIN' ? rows : rows.filter(c => c.ownerId === req.user!.id || (req.user!.role === 'ISSUER' && c.issuerId === req.user!.id)); res.json(visible.map(({ storageKey: _key, ...r }) => r)); } catch (e) { next(e); } });
+certificateRouter.get('/', async (req, res, next) => { try { const rows = await certificateRepository.list(); let visible = rows.filter(c => c.ownerId === req.user!.id); if (req.user!.role === 'SUPER_ADMIN') visible = rows; else if (req.user!.role === 'ISSUER') { const organizationIds = await listAuthorizedIssuerOrganizations(req.user!.id, getOrganizationSelection(req)); visible = rows.filter(c => c.issuerId && organizationIds.includes(c.issuerId)); } res.json(visible.map(({ storageKey: _key, ...r }) => r)); } catch (e) { next(e); } });
 certificateRouter.get('/:id', authorizeCertificateOwnership, async (_req, res) => { const { storageKey: _key, ...record } = res.locals.certificate; res.json(record); });
 certificateRouter.get('/:id/document', authorizeCertificateOwnership, async (_req, res, next) => { try { const doc = await retrieveCertificate(res.locals.certificate.storageKey); await createAuditLog({ actorId: _req.user!.id, action: 'CERTIFICATE_DOWNLOAD', targetId: res.locals.certificate.id, outcome: 'SUCCESS' }); res.type('application/pdf').setHeader('Content-Disposition', 'attachment; filename="certificate.pdf"').send(doc); } catch (e) { next(e); } });
 certificateRouter.post('/:id/shares', authorizeCertificateOwnership, authorizeRole('STUDENT'), async (req, res, next) => {
