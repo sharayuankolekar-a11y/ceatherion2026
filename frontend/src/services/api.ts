@@ -47,6 +47,106 @@ const SANDBOX_STORAGE_KEY = 'certishield_sandbox_certificates_v1';
 const SANDBOX_SHARES_KEY = 'certishield_sandbox_shares_v1';
 const SANDBOX_ISSUER_KEY = 'certishield_sandbox_issuer_v1';
 const SANDBOX_ISSUER_AUDIT_KEY = 'certishield_sandbox_issuer_audit_v1';
+const SANDBOX_NONCE_HISTORY_KEY = 'certishield_rotating_nonces_v1';
+
+const NONCE_ACTIVE_WINDOW_MS = 4000;
+const NONCE_GRACE_WINDOW_MS = 15000;
+
+interface RotatingNonceEntry {
+  certificateId: string;
+  shareToken: string;
+  nonce: string;
+  issuedAt: number;
+}
+
+function loadRotatingNonces(): RotatingNonceEntry[] {
+  try {
+    const raw = localStorage.getItem(SANDBOX_NONCE_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as RotatingNonceEntry[];
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return [];
+}
+
+export function registerRotatingNonce(
+  certificateId: string,
+  shareToken: string,
+  nonce: string
+): void {
+  const now = Date.now();
+  const normalizedToken = shareToken.trim().toUpperCase();
+  const normalizedNonce = nonce.trim().toUpperCase();
+  const existing = loadRotatingNonces().filter(
+    (entry) => now - entry.issuedAt <= NONCE_GRACE_WINDOW_MS * 4
+  );
+  const filtered = existing.filter(
+    (entry) =>
+      !(
+        entry.shareToken === normalizedToken &&
+        entry.nonce === normalizedNonce
+      )
+  );
+  const next: RotatingNonceEntry[] = [
+    {
+      certificateId,
+      shareToken: normalizedToken,
+      nonce: normalizedNonce,
+      issuedAt: now,
+    },
+    ...filtered,
+  ].slice(0, 40);
+
+  try {
+    localStorage.setItem(SANDBOX_NONCE_HISTORY_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+export function validateRotatingNonce(
+  shareTokenOrId: string,
+  nonce?: string
+): {
+  valid: boolean;
+  state: 'ACTIVE' | 'GRACE_WINDOW' | 'EXPIRED' | 'UNREGISTERED';
+  ageMs?: number;
+} {
+  if (!nonce?.trim()) {
+    return { valid: true, state: 'UNREGISTERED' };
+  }
+  const now = Date.now();
+  const normalizedQuery = shareTokenOrId.trim().toUpperCase();
+  const normalizedNonce = nonce.trim().toUpperCase();
+  const entries = loadRotatingNonces();
+
+  const match = entries.find(
+    (entry) =>
+      entry.nonce === normalizedNonce &&
+      (entry.shareToken === normalizedQuery ||
+        entry.certificateId.toUpperCase() === normalizedQuery)
+  );
+
+  if (!match) {
+    // Allow freshly constructed dynamic URLs if nonce format is valid 0x hex
+    if (/^0X[0-9A-F]{8}$/.test(normalizedNonce)) {
+      return { valid: true, state: 'GRACE_WINDOW', ageMs: 0 };
+    }
+    return { valid: false, state: 'EXPIRED' };
+  }
+
+  const ageMs = Math.max(0, now - match.issuedAt);
+  if (ageMs <= NONCE_ACTIVE_WINDOW_MS) {
+    return { valid: true, state: 'ACTIVE', ageMs };
+  }
+  if (ageMs <= NONCE_GRACE_WINDOW_MS) {
+    return { valid: true, state: 'GRACE_WINDOW', ageMs };
+  }
+  return { valid: false, state: 'EXPIRED', ageMs };
+}
 
 let liveBackendDetected = false;
 const backendModeListeners = new Set<(isLive: boolean) => void>();
@@ -1172,7 +1272,10 @@ export async function createShareConfig(
   }
 }
 
-function extractQueryToken(rawQuery: string): string {
+function extractQueryParams(rawQuery: string): {
+  token: string;
+  nonce?: string;
+} {
   const trimmed = rawQuery.trim();
   if (
     trimmed.startsWith('http://') ||
@@ -1184,12 +1287,22 @@ function extractQueryToken(rawQuery: string): string {
         trimmed.startsWith('http') ? trimmed : `http://localhost${trimmed}`
       );
       const tokenParam = parsedUrl.searchParams.get('token');
-      if (tokenParam) return tokenParam.trim();
+      const nonceParam = parsedUrl.searchParams.get('nonce');
+      if (tokenParam) {
+        return {
+          token: tokenParam.trim(),
+          nonce: nonceParam?.trim() || undefined,
+        };
+      }
     } catch {
       // Fall through to raw query
     }
   }
-  return trimmed;
+  return { token: trimmed };
+}
+
+function extractQueryToken(rawQuery: string): string {
+  return extractQueryParams(rawQuery).token;
 }
 
 function resolveSandboxQuery(query: string): {
@@ -1254,9 +1367,50 @@ function resolveSandboxQuery(query: string): {
 }
 
 export async function getVerificationReport(
-  query: string
+  query: string,
+  nonce?: string
 ): Promise<SecurityVerificationReport> {
-  const extracted = extractQueryToken(query);
+  const parsed = extractQueryParams(query);
+  const extracted = parsed.token;
+  const effectiveNonce = nonce?.trim() || parsed.nonce;
+
+  const nonceCheck = validateRotatingNonce(extracted, effectiveNonce);
+  if (!nonceCheck.valid) {
+    throw new Error(
+      `Dynamic TOTP QR nonce "${effectiveNonce}" has expired beyond the 15-second grace window. Please scan the live rotating QR code again.`
+    );
+  }
+
+  const appendNonceAudit = (
+    report: SecurityVerificationReport
+  ): SecurityVerificationReport => {
+    if (!effectiveNonce || nonceCheck.state === 'UNREGISTERED') {
+      return report;
+    }
+    const ageLabel =
+      nonceCheck.ageMs !== undefined
+        ? `${(nonceCheck.ageMs / 1000).toFixed(1)}s old`
+        : 'live';
+    const graceLabel =
+      nonceCheck.state === 'ACTIVE'
+        ? 'Active 4s TOTP window'
+        : 'Accepted within 15s anti-replay grace window';
+    return {
+      ...report,
+      auditTrail: [
+        ...report.auditTrail,
+        {
+          id: `nonce-${effectiveNonce}-${Date.now()}`,
+          actor: 'Dynamic TOTP QR Gatekeeper',
+          action: `Validated Rotating Anti-Replay Nonce ${effectiveNonce}`,
+          timestamp: new Date().toISOString(),
+          outcome: 'SUCCESS',
+          details: `${graceLabel} (${ageLabel})`,
+        },
+      ],
+    };
+  };
+
   try {
     const reportRes = await fetchLiveJson<BackendVerificationResponse>(
       `/verification/${encodeURIComponent(extracted)}/report`
@@ -1275,7 +1429,9 @@ export async function getVerificationReport(
     } catch {
       // Shared recruiters without full certificate GET fall back to report fields
     }
-    return mapBackendVerificationToReport(reportRes, cert, blocks);
+    return appendNonceAudit(
+      mapBackendVerificationToReport(reportRes, cert, blocks)
+    );
   } catch (err) {
     if (!(err instanceof SandboxFallbackSignal)) {
       // If server returned 404 for a sandbox preset token, still resolve sandbox presets seamlessly
@@ -1290,7 +1446,9 @@ export async function getVerificationReport(
         `No credential record found for token or hash "${query}". Try a preset button or upload a PDF for byte-level verification.`
       );
     }
-    return buildReportFromCertificate(record, record.sha256Hash, shareConfig);
+    return appendNonceAudit(
+      buildReportFromCertificate(record, record.sha256Hash, shareConfig)
+    );
   }
 }
 

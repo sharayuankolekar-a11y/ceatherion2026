@@ -26,6 +26,7 @@ import {
   createShareConfig,
   getPrimarySecurityStatus,
   getStudentCertificates,
+  registerRotatingNonce,
   uploadCertificate,
 } from '../../services/api';
 import type {
@@ -54,15 +55,20 @@ const ISSUER_OPTIONS = [
   'Other Organization',
 ] as const;
 
+const QR_ROTATION_INTERVAL_MS = 4000;
+
 function createAntiReplayNonce(): string {
   const bytes = new Uint8Array(4);
   if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
     crypto.getRandomValues(bytes);
-    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
-      .join('')
-      .toUpperCase();
+    return (
+      '0x' +
+      Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .toUpperCase()
+    );
   }
-  return Math.random().toString(16).slice(2, 10).toUpperCase();
+  return '0x' + Math.random().toString(16).slice(2, 10).toUpperCase();
 }
 
 function formatCountdown(msRemaining: number): string {
@@ -121,15 +127,32 @@ export const StudentDashboard: React.FC = () => {
   const [dynamicNonce, setDynamicNonce] = useState<string>(() =>
     createAntiReplayNonce()
   );
+  const [rotationEpochMs, setRotationEpochMs] = useState<number>(() =>
+    Date.now()
+  );
   const [countdownNow, setCountdownNow] = useState<number>(() => Date.now());
   const [tokenCopied, setTokenCopied] = useState(false);
 
   useEffect(() => {
     if (!shareCert || !shareConfig) return;
-    const timer = window.setInterval(() => {
+
+    const rotationTimer = window.setInterval(() => {
+      const nextNonce = createAntiReplayNonce();
+      const now = Date.now();
+      setDynamicNonce(nextNonce);
+      setRotationEpochMs(now);
+      setCountdownNow(now);
+      registerRotatingNonce(shareCert.id, shareConfig.shareToken, nextNonce);
+    }, QR_ROTATION_INTERVAL_MS);
+
+    const tickTimer = window.setInterval(() => {
       setCountdownNow(Date.now());
-    }, 1000);
-    return () => window.clearInterval(timer);
+    }, 100);
+
+    return () => {
+      window.clearInterval(rotationTimer);
+      window.clearInterval(tickTimer);
+    };
   }, [shareCert, shareConfig]);
 
   useEffect(() => {
@@ -282,8 +305,12 @@ export const StudentDashboard: React.FC = () => {
         hidePersonalAddress: opts.hideAddr,
         hidePhoneNumber: opts.hideTel,
       });
-      setDynamicNonce(createAntiReplayNonce());
-      setCountdownNow(Date.now());
+      const initialNonce = createAntiReplayNonce();
+      const now = Date.now();
+      registerRotatingNonce(cert.id, cfg.shareToken, initialNonce);
+      setDynamicNonce(initialNonce);
+      setRotationEpochMs(now);
+      setCountdownNow(now);
       setShareConfig(cfg);
     } finally {
       setShareLoading(false);
@@ -344,6 +371,11 @@ export const StudentDashboard: React.FC = () => {
 
   const handleOpenInRecruiter = () => {
     if (!shareConfig) return;
+    registerRotatingNonce(
+      shareConfig.certificateId,
+      shareConfig.shareToken,
+      dynamicNonce
+    );
     const token = shareConfig.shareToken;
     const exp = Math.floor(new Date(shareConfig.expiresAt).getTime() / 1000);
     setShareCert(null);
@@ -353,6 +385,20 @@ export const StudentDashboard: React.FC = () => {
       )}&exp=${exp}`
     );
   };
+
+  const elapsedInCycleMs = Math.max(
+    0,
+    Math.min(QR_ROTATION_INTERVAL_MS, countdownNow - rotationEpochMs)
+  );
+  const remainingCycleMs = Math.max(
+    0,
+    QR_ROTATION_INTERVAL_MS - elapsedInCycleMs
+  );
+  const rotationProgressPct = Math.max(
+    0,
+    Math.min(100, (remainingCycleMs / QR_ROTATION_INTERVAL_MS) * 100)
+  );
+  const remainingCycleSec = (remainingCycleMs / 1000).toFixed(1);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -1085,9 +1131,16 @@ export const StudentDashboard: React.FC = () => {
                       />
                     </div>
 
-                    <div className="mt-3 w-full space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] text-slate-400">
-                        <span>Dynamic Token &amp; Anti-Replay Nonce</span>
+                    {/* Live Rotating TOTP QR Progress & Nonce */}
+                    <div className="mt-3 w-full space-y-2">
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-1.5 font-mono text-[10px] font-semibold text-cyan-200">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                          <span>
+                            LIVE ROTATING TOTP QR • Rotating in{' '}
+                            {remainingCycleSec}s
+                          </span>
+                        </span>
                         <button
                           type="button"
                           onClick={() =>
@@ -1099,23 +1152,39 @@ export const StudentDashboard: React.FC = () => {
                               hours: expiryHours,
                             })
                           }
-                          className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 cursor-pointer"
+                          title="Force immediate nonce rotation"
+                          className="inline-flex items-center gap-1 text-cyan-300 hover:text-white cursor-pointer"
                         >
                           <RefreshCw className="h-3 w-3" />
-                          <span>Refresh</span>
                         </button>
                       </div>
+
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-100 ease-linear"
+                          style={{ width: `${rotationProgressPct}%` }}
+                        />
+                      </div>
+
                       <div className="rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs font-semibold text-cyan-300 break-all">
                         {shareConfig.shareToken}
                       </div>
-                      <div className="flex items-center justify-between rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 font-mono text-[10px]">
+
+                      <div className="flex flex-wrap items-center justify-between gap-1 rounded-lg border border-slate-800/80 bg-slate-900/60 px-2.5 py-1 font-mono text-[10px]">
                         <span className="text-slate-300">
-                          Nonce: <span className="text-emerald-300">{dynamicNonce}</span>
+                          Nonce:{' '}
+                          <span className="font-semibold text-emerald-300">
+                            {dynamicNonce}
+                          </span>
+                        </span>
+                        <span className="text-slate-300">
+                          Grace: <span className="text-cyan-300">15s</span>
                         </span>
                         <span className="text-amber-300">
                           TTL:{' '}
                           {formatCountdown(
-                            new Date(shareConfig.expiresAt).getTime() - countdownNow
+                            new Date(shareConfig.expiresAt).getTime() -
+                              countdownNow
                           )}
                         </span>
                       </div>

@@ -52,6 +52,7 @@ export const RecruiterDashboard: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const tokenFromUrl = searchParams.get('token');
+  const nonceFromUrl = searchParams.get('nonce');
   const [activeTab, setActiveTab] = useState<VerificationTab>('TOKEN');
   const [queryInput, setQueryInput] = useState(
     tokenFromUrl || 'CS-VALID-DEGREE-2026'
@@ -88,7 +89,7 @@ export const RecruiterDashboard: React.FC = () => {
   useEffect(() => {
     let active = true;
     const initial = tokenFromUrl || 'CS-VALID-DEGREE-2026';
-    getVerificationReport(initial)
+    getVerificationReport(initial, nonceFromUrl || undefined)
       .then((result) => {
         if (active) {
           setReport(result);
@@ -109,7 +110,7 @@ export const RecruiterDashboard: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [tokenFromUrl]);
+  }, [tokenFromUrl, nonceFromUrl]);
 
   const handleTokenSubmit = (e: React.FormEvent) => {
     e.preventDefault();
