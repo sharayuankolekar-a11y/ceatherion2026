@@ -204,3 +204,152 @@ export interface UploadCertificatePayload {
   documentType: DocumentType;
   issuerName?: string;
 }
+
+export type FinalVerificationStatus = 'VERIFIED' | 'SUSPICIOUS' | 'INCONCLUSIVE';
+
+export interface ExtractedFieldValue {
+  raw: string;
+  normalized: string;
+  source: 'PDF_TEXT' | 'OCR' | 'QR_CODE' | 'PDF_ANNOTATION';
+  confidence?: number;
+}
+
+export interface FieldComparisonResult {
+  field: 'holderName' | 'courseName' | 'certificateId' | 'issuer' | 'credentialStatus';
+  label: string;
+  officialValue: string | null;
+  uploadedValue: string | null;
+  normalizedOfficial: string | null;
+  normalizedUploaded: string | null;
+  status: 'MATCH' | 'MISMATCH' | 'UNAVAILABLE';
+  explanation: string;
+}
+
+export interface ExplainableFinding {
+  checkName: string;
+  status: 'PASS' | 'FAIL' | 'WARN' | 'INCONCLUSIVE' | 'UNAVAILABLE';
+  severity: 'LOW' | 'MEDIUM' | 'HIGH';
+  evidence: string;
+  explanation: string;
+  performed: boolean;
+}
+
+export interface BackendVerificationReport {
+  certificateId: string;
+  finalStatus: FinalVerificationStatus;
+  finalExplanation: string;
+  verifiedAt: string;
+  verificationSource: string;
+  sha256: {
+    uploadedFileHash: string;
+    registeredHash: string | null;
+    trustedOriginalHash: string | null;
+    fileSizeBytes: number;
+    integrityMatch: boolean;
+    trustedOriginalMatch: boolean | null;
+    explanation: string;
+  };
+  digitalSignature: {
+    status: string;
+    issuerTrust: 'ISSUER_TRUSTED' | 'ISSUER_UNVERIFIED';
+    algorithm: string | null;
+    keyId: string | null;
+    explanation: string;
+  };
+  extractedDetails: {
+    holderName: ExtractedFieldValue | null;
+    courseName: ExtractedFieldValue | null;
+    certificateId: ExtractedFieldValue | null;
+    issuerName: ExtractedFieldValue | null;
+    issueDate: ExtractedFieldValue | null;
+    verificationUrls: string[];
+    qrDecodedUrls: string[];
+    rawTextPreview: string;
+    textSource: string;
+  };
+  officialVerification: {
+    adapterId: string;
+    issuerDisplayName: string;
+    verificationUrl: string | null;
+    finalUrl: string | null;
+    httpStatus: number | null;
+    retrievalStatus: string;
+    officialRecord: {
+      holderName: string | null;
+      courseName: string | null;
+      certificateId: string | null;
+      issuer: string | null;
+      credentialStatus: 'ACTIVE' | 'REVOKED' | 'UNKNOWN';
+    } | null;
+    explanation: string;
+    securityWarnings: string[];
+    retrievedAt: string;
+  };
+  comparison: {
+    overallStatus: 'MATCH' | 'MISMATCH' | 'INCONCLUSIVE';
+    fields: FieldComparisonResult[];
+    mismatchedFields: string[];
+    summary: string;
+  };
+  forensics: {
+    analysisStatus: string;
+    riskScore: number;
+    riskClassification: string;
+    manualReviewRecommended: boolean;
+    metadata: Record<string, unknown>;
+    anomalies: Array<{ code: string; severity: string; evidence: string; explanation: string }>;
+    explanation: string;
+  };
+  pixelComparison: {
+    status: 'COMPLETED' | 'UNAVAILABLE';
+    ssim: number | null;
+    pixelDifferenceRatio: number | null;
+    dimensions: { width: number; height: number } | null;
+    changedRegions: Array<{ gridX: number; gridY: number; meanDifference: number }>;
+    explanation: string;
+  };
+  findings: ExplainableFinding[];
+}
+
+export interface FieldPrivacySettings {
+  showFullName: boolean;
+  showIssuingOrganization: boolean;
+  showDegreeTitle: boolean;
+  showExactCgpa: boolean;
+  showHomeAddress: boolean;
+  showPhoneNumber: boolean;
+}
+
+export interface BackendCertificateItem {
+  id: string;
+  ownerId: string;
+  issuerId?: string;
+  sha256: string;
+  status: 'ACTIVE' | 'REVOKED';
+  createdAt: string;
+  metadata?: {
+    fileName?: string;
+    fileSizeBytes?: number;
+    documentType?: string;
+    title?: string;
+    [key: string]: unknown;
+  };
+  latestVerification?: BackendVerificationReport | null;
+  shareInfo?: {
+    shareId: string;
+    createdAt: string;
+    expiresAt: string;
+    privacySettings?: FieldPrivacySettings;
+  };
+}
+
+export interface ShareGrantRecord {
+  id: string;
+  certificateId: string;
+  ownerId: string;
+  recruiterId: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+  privacySettings?: FieldPrivacySettings;
+}

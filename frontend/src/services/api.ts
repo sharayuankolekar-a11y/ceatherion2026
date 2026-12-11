@@ -1,7 +1,10 @@
 import type {
   AuditTrailEntry,
+  BackendCertificateItem,
+  BackendVerificationReport,
   CertificateRecord,
   DocumentType,
+  FieldPrivacySettings,
   IssueOfficialCertificatePayload,
   IssuerApprovalStatus,
   IssuerAuditEvent,
@@ -9,9 +12,11 @@ import type {
   KeyAlgorithm,
   SecurityStatus,
   SecurityVerificationReport,
+  ShareGrantRecord,
   SharePermissionConfig,
   UploadCertificatePayload,
 } from '../types/certishield';
+import { getAccessToken } from './supabase';
 
 export function getPrimarySecurityStatus(params: {
   revocationStatus: 'ACTIVE' | 'REVOKED';
@@ -67,8 +72,8 @@ export function subscribeBackendMode(
 export async function probeBackendHealth(): Promise<boolean> {
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 1800);
-    const res = await fetch(`${API_BASE_URL}/certificates/student`, {
+    const timer = window.setTimeout(() => controller.abort(), 2500);
+    const res = await fetch(`${API_BASE_URL}/health`, {
       method: 'GET',
       signal: controller.signal,
     });
@@ -80,6 +85,162 @@ export async function probeBackendHealth(): Promise<boolean> {
     setBackendMode(false);
     return false;
   }
+}
+
+async function authHeaders(extra: Record<string, string> = {}): Promise<Record<string, string>> {
+  const token = await getAccessToken();
+  return {
+    ...extra,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+async function parseError(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    return body.error || `${fallback} (HTTP ${res.status})`;
+  } catch {
+    return `${fallback} (HTTP ${res.status})`;
+  }
+}
+
+export async function fetchMyCertificates(): Promise<BackendCertificateItem[]> {
+  const res = await fetch(`${API_BASE_URL}/certificates`, {
+    method: 'GET',
+    headers: await authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Failed to load certificates'));
+  return (await res.json()) as BackendCertificateItem[];
+}
+
+export async function uploadPdfToBackend(
+  file: File,
+  title?: string,
+  documentType: DocumentType = 'Coursera'
+): Promise<{
+  id: string;
+  sha256: string;
+  status: 'ACTIVE' | 'REVOKED';
+  createdAt: string;
+  metadata?: Record<string, unknown>;
+  verificationReport: BackendVerificationReport;
+}> {
+  const formData = new FormData();
+  formData.append('file', file);
+  if (title) formData.append('title', title);
+  formData.append('documentType', documentType);
+  const res = await fetch(`${API_BASE_URL}/certificates/upload`, {
+    method: 'POST',
+    headers: await authHeaders(),
+    body: formData,
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Certificate upload failed'));
+  return await res.json();
+}
+
+export async function verifyCertificateOnBackend(
+  certificateId: string,
+  file?: File
+): Promise<BackendVerificationReport> {
+  const headers = await authHeaders();
+  let body: BodyInit | undefined;
+  if (file) {
+    const form = new FormData();
+    form.append('file', file);
+    body = form;
+  }
+  const res = await fetch(`${API_BASE_URL}/verification/${encodeURIComponent(certificateId)}`, {
+    method: 'POST',
+    headers,
+    ...(body ? { body } : {}),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Verification failed'));
+  const data = (await res.json()) as { report: BackendVerificationReport };
+  return data.report;
+}
+
+export async function fetchCertificateReportFromBackend(
+  certificateId: string
+): Promise<BackendVerificationReport> {
+  const res = await fetch(`${API_BASE_URL}/verification/${encodeURIComponent(certificateId)}/report`, {
+    method: 'GET',
+    headers: await authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Failed to load verification report'));
+  const data = (await res.json()) as { report: BackendVerificationReport };
+  return data.report;
+}
+
+export const DEFAULT_FIELD_PRIVACY: FieldPrivacySettings = {
+  showFullName: true,
+  showIssuingOrganization: true,
+  showDegreeTitle: true,
+  showExactCgpa: true,
+  showHomeAddress: false,
+  showPhoneNumber: false,
+};
+
+export async function shareCertificateOnBackend(
+  certificateId: string,
+  input: {
+    recruiterEmail?: string;
+    recruiterId?: string;
+    expiresAt: string;
+    privacySettings?: FieldPrivacySettings;
+  }
+): Promise<{
+  id: string;
+  certificateId: string;
+  recruiterId: string;
+  expiresAt: string;
+  privacySettings?: FieldPrivacySettings;
+}> {
+  const res = await fetch(`${API_BASE_URL}/certificates/${encodeURIComponent(certificateId)}/shares`, {
+    method: 'POST',
+    headers: await authHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Sharing certificate failed'));
+  return await res.json();
+}
+
+export async function listCertificateSharesOnBackend(
+  certificateId: string
+): Promise<ShareGrantRecord[]> {
+  const res = await fetch(`${API_BASE_URL}/certificates/${encodeURIComponent(certificateId)}/shares`, {
+    method: 'GET',
+    headers: await authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Failed to load shares'));
+  return (await res.json()) as ShareGrantRecord[];
+}
+
+export async function revokeCertificateShareOnBackend(
+  certificateId: string,
+  shareId: string
+): Promise<void> {
+  const res = await fetch(
+    `${API_BASE_URL}/certificates/${encodeURIComponent(certificateId)}/shares/${encodeURIComponent(shareId)}`,
+    {
+      method: 'DELETE',
+      headers: await authHeaders(),
+    }
+  );
+  if (!res.ok) throw new Error(await parseError(res, 'Failed to revoke share'));
+}
+
+export async function fetchCertificatePdfObjectUrl(
+  certificateId: string,
+  mode: 'owner' | 'shared'
+): Promise<string> {
+  const path = mode === 'shared' ? 'shared-document' : 'document';
+  const res = await fetch(`${API_BASE_URL}/certificates/${encodeURIComponent(certificateId)}/${path}`, {
+    method: 'GET',
+    headers: await authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res, 'Unable to load PDF document'));
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }
 
 /**

@@ -1,1022 +1,818 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { QRCodeCanvas } from 'qrcode.react';
 import {
   AlertTriangle,
-  ArrowUpRight,
   Check,
   Copy,
   Eye,
   EyeOff,
   FileText,
   Fingerprint,
-  Layers,
+  HelpCircle,
   Loader2,
-  Lock,
   QrCode,
+  Share2,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
+  Trash2,
   UploadCloud,
   X,
 } from 'lucide-react';
-import { StatusBadge } from '../../components/StatusBadge';
+import type { User } from '@supabase/supabase-js';
+import { AuthGateCard } from '../../components/AuthGateCard';
+import { VerificationReportView } from '../../components/VerificationReportView';
 import {
-  createShareConfig,
-  getPrimarySecurityStatus,
+  DEFAULT_FIELD_PRIVACY,
+  fetchCertificatePdfObjectUrl,
+  fetchMyCertificates,
   getStudentCertificates,
-  uploadCertificate,
+  listCertificateSharesOnBackend,
+  revokeCertificateShareOnBackend,
+  shareCertificateOnBackend,
+  uploadPdfToBackend,
+  verifyCertificateOnBackend,
 } from '../../services/api';
+import { supabaseFrontendConfigured } from '../../services/supabase';
 import type {
+  BackendCertificateItem,
+  BackendVerificationReport,
   CertificateRecord,
   DocumentType,
-  SharePermissionConfig,
+  FieldPrivacySettings,
+  FinalVerificationStatus,
+  ShareGrantRecord,
 } from '../../types/certishield';
 
 const DOCUMENT_TYPES: DocumentType[] = [
+  'Coursera',
   'Degree',
   'Marksheet',
   'Google Cloud',
-  'Coursera',
   'Internship',
   'Hackathon',
   'Professional',
 ];
 
-const SCAN_STAGES = [
-  'Computing browser SHA-256 byte fingerprint…',
-  'Inspecting PDF metadata, Producer & font subsets…',
-  'Evaluating anomaly & fraud-risk indicators…',
-  'Anchoring unsigned student record to ledger…',
+const UPLOAD_STAGES = [
+  'Validating PDF header & file size…',
+  'Computing SHA-256 fingerprint & uploading to private storage…',
+  'Extracting text, QR codes, and Coursera verification URLs…',
+  'Checking official issuer record & PDF forensics…',
 ];
 
-type PortfolioFilter = 'ALL' | 'ISSUER_SIGNED' | 'STUDENT_UPLOADED' | 'FLAGGED';
+const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 export const StudentDashboard: React.FC = () => {
-  const navigate = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [certificates, setCertificates] = useState<CertificateRecord[]>([]);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [liveItems, setLiveItems] = useState<BackendCertificateItem[]>([]);
+  const [sampleItems, setSampleItems] = useState<CertificateRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<PortfolioFilter>('ALL');
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'ALL' | FinalVerificationStatus>('ALL');
 
   // Upload state
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
   const [selectedDocType, setSelectedDocType] = useState<DocumentType>('Coursera');
   const [customTitle, setCustomTitle] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [scanStageIndex, setScanStageIndex] = useState(0);
+  const [stageIndex, setStageIndex] = useState(0);
   const [uploadError, setUploadError] = useState<string | null>(null);
-  const [uploadSuccessMsg, setUploadSuccessMsg] = useState<string | null>(null);
+  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
 
-  // Copy feedback
+  // Report & PDF inspection modal
+  const [activeReport, setActiveReport] = useState<BackendVerificationReport | null>(null);
+  const [activePdfUrl, setActivePdfUrl] = useState<string | null>(null);
+  const [reVerifyingId, setReVerifyingId] = useState<string | null>(null);
+
+  // Share modal
+  const [shareTarget, setShareTarget] = useState<BackendCertificateItem | null>(null);
+  const [recruiterIdentifier, setRecruiterIdentifier] = useState('');
+  const [expiryDays, setExpiryDays] = useState('7');
+  const [fieldPrivacy, setFieldPrivacy] = useState<FieldPrivacySettings>({ ...DEFAULT_FIELD_PRIVACY });
+  const [qrCopied, setQrCopied] = useState(false);
+  const [sharingBusy, setSharingBusy] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareSuccess, setShareSuccess] = useState<string | null>(null);
+  const [existingShares, setExistingShares] = useState<ShareGrantRecord[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Modals
-  const [inspectCert, setInspectCert] = useState<CertificateRecord | null>(null);
-  const [shareCert, setShareCert] = useState<CertificateRecord | null>(null);
-  const [shareConfig, setShareConfig] = useState<SharePermissionConfig | null>(null);
-  const [shareLoading, setShareLoading] = useState(false);
-  const [selectiveOnly, setSelectiveOnly] = useState(true);
-  const [hideAddress, setHideAddress] = useState(true);
-  const [hidePhone, setHidePhone] = useState(true);
-  const [expiryHours, setExpiryHours] = useState('24');
-  const [tokenCopied, setTokenCopied] = useState(false);
+  const isLiveSession = Boolean(authUser) && supabaseFrontendConfigured;
+
+  const loadPortfolio = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      if (isLiveSession) {
+        const items = await fetchMyCertificates();
+        setLiveItems(items);
+      } else if (import.meta.env.DEV) {
+        const fixtures = await getStudentCertificates();
+        setSampleItems(fixtures);
+      } else {
+        setLiveItems([]);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load certificates');
+    } finally {
+      setLoading(false);
+    }
+  }, [isLiveSession]);
 
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setLoading(true);
-      try {
-        const list = await getStudentCertificates();
-        if (active) setCertificates(list);
-      } finally {
-        if (active) setLoading(false);
-      }
-    };
-    void load();
+    void loadPortfolio();
+  }, [loadPortfolio]);
+
+  useEffect(() => {
     return () => {
-      active = false;
+      if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
     };
-  }, []);
+  }, [previewObjectUrl]);
 
-  const stats = useMemo(() => {
-    const issuerSigned = certificates.filter(
-      (c) =>
-        c.isTrustedIssuer &&
-        c.signatureStatus === 'VALID' &&
-        c.revocationStatus !== 'REVOKED'
-    ).length;
-    const studentUploaded = certificates.filter(
-      (c) => c.signatureStatus === 'UNSIGNED'
-    ).length;
-    const flagged = certificates.filter(
-      (c) =>
-        c.revocationStatus === 'REVOKED' ||
-        c.signatureStatus === 'INVALID' ||
-        c.fraudRiskScore >= 50
-    ).length;
-
-    return {
-      total: certificates.length,
-      issuerSigned,
-      studentUploaded,
-      flagged,
+  useEffect(() => {
+    return () => {
+      if (activePdfUrl) URL.revokeObjectURL(activePdfUrl);
     };
-  }, [certificates]);
+  }, [activePdfUrl]);
 
-  const filteredCertificates = useMemo(() => {
-    switch (filter) {
-      case 'ISSUER_SIGNED':
-        return certificates.filter(
-          (c) => c.isTrustedIssuer && c.signatureStatus === 'VALID'
-        );
-      case 'STUDENT_UPLOADED':
-        return certificates.filter((c) => c.signatureStatus === 'UNSIGNED');
-      case 'FLAGGED':
-        return certificates.filter(
-          (c) =>
-            c.revocationStatus === 'REVOKED' ||
-            c.signatureStatus === 'INVALID' ||
-            c.fraudRiskScore >= 50
-        );
-      default:
-        return certificates;
+  const handleFileSelection = (file: File | undefined) => {
+    setUploadError(null);
+    setUploadSuccess(null);
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+    if (!isPdf) {
+      setUploadError('Only PDF certificate files (.pdf) are supported.');
+      return;
     }
-  }, [certificates, filter]);
-
-  const handleCopyHash = async (id: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      // Clipboard API fallback ignored
+    if (file.size === 0 || file.size > MAX_PDF_BYTES) {
+      setUploadError('PDF file size must be between 1 byte and 10 MB.');
+      return;
     }
+    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    setSelectedFile(file);
+    setPreviewObjectUrl(URL.createObjectURL(file));
   };
 
-  const processUploadFile = async (file: File) => {
-    setUploadError(null);
-    setUploadSuccessMsg(null);
-    setUploading(true);
-    setScanStageIndex(0);
+  const handleUploadAndVerify = async () => {
+    if (!selectedFile) {
+      setUploadError('Please select or drop a PDF file first.');
+      return;
+    }
+    if (!isLiveSession) {
+      setUploadError('Please sign in with your Student account above before uploading to the live backend.');
+      return;
+    }
 
-    const stageTimer = window.setInterval(() => {
-      setScanStageIndex((prev) =>
-        prev < SCAN_STAGES.length - 1 ? prev + 1 : prev
-      );
-    }, 380);
+    setUploading(true);
+    setUploadError(null);
+    setUploadSuccess(null);
+    setStageIndex(0);
+
+    const timer = window.setInterval(() => {
+      setStageIndex((prev) => (prev < UPLOAD_STAGES.length - 1 ? prev + 1 : prev));
+    }, 900);
 
     try {
-      const created = await uploadCertificate({
-        file,
-        documentType: selectedDocType,
-        title: customTitle.trim() || undefined,
-      });
-      setCertificates((prev) => [created, ...prev]);
+      const result = await uploadPdfToBackend(
+        selectedFile,
+        customTitle.trim() || undefined,
+        selectedDocType
+      );
+      setActiveReport(result.verificationReport);
+      setUploadSuccess(
+        `Uploaded & verified (${result.verificationReport.finalStatus}). SHA-256: ${result.sha256.slice(0, 16)}…`
+      );
+      setSelectedFile(null);
       setCustomTitle('');
-      setUploadSuccessMsg(
-        `Uploaded "${created.title}" as Unsigned Student Submission (SHA-256: ${created.sha256Hash.slice(0, 14)}…).`
-      );
+      if (previewObjectUrl) {
+        URL.revokeObjectURL(previewObjectUrl);
+        setPreviewObjectUrl(null);
+      }
+      await loadPortfolio();
     } catch (err) {
-      setUploadError(
-        err instanceof Error ? err.message : 'Failed to upload credential.'
-      );
+      setUploadError(err instanceof Error ? err.message : 'Upload and verification failed');
     } finally {
-      window.clearInterval(stageTimer);
+      window.clearInterval(timer);
       setUploading(false);
     }
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      void processUploadFile(file);
+  const handleOpenReport = async (item: BackendCertificateItem) => {
+    if (item.latestVerification) {
+      setActiveReport(item.latestVerification);
+    } else {
+      setReVerifyingId(item.id);
+      try {
+        const report = await verifyCertificateOnBackend(item.id);
+        setActiveReport(report);
+        await loadPortfolio();
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : 'Verification failed');
+      } finally {
+        setReVerifyingId(null);
+      }
     }
-    e.target.value = '';
-  };
 
-  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) {
-      void processUploadFile(file);
-    }
-  };
-
-  const regenerateShareConfig = async (
-    cert: CertificateRecord,
-    opts: {
-      selective: boolean;
-      hideAddr: boolean;
-      hideTel: boolean;
-      hours: string;
-    }
-  ) => {
-    setShareLoading(true);
     try {
-      const expiresAt = new Date(
-        Date.now() + Number(opts.hours) * 60 * 60 * 1000
-      ).toISOString();
-      const cfg = await createShareConfig(cert.id, {
-        discloseFullDetails: !opts.selective,
-        selectiveDisclosureThresholdOnly: opts.selective,
-        expiresAt,
-        hidePersonalAddress: opts.hideAddr,
-        hidePhoneNumber: opts.hideTel,
-      });
-      setShareConfig(cfg);
-    } finally {
-      setShareLoading(false);
-    }
-  };
-
-  const openShareModal = (cert: CertificateRecord) => {
-    setShareCert(cert);
-    setTokenCopied(false);
-    void regenerateShareConfig(cert, {
-      selective: selectiveOnly,
-      hideAddr: hideAddress,
-      hideTel: hidePhone,
-      hours: expiryHours,
-    });
-  };
-
-  const handleToggleShareOption = (next: {
-    selective?: boolean;
-    hideAddr?: boolean;
-    hideTel?: boolean;
-    hours?: string;
-  }) => {
-    const updated = {
-      selective: next.selective ?? selectiveOnly,
-      hideAddr: next.hideAddr ?? hideAddress,
-      hideTel: next.hideTel ?? hidePhone,
-      hours: next.hours ?? expiryHours,
-    };
-    setSelectiveOnly(updated.selective);
-    setHideAddress(updated.hideAddr);
-    setHidePhone(updated.hideTel);
-    setExpiryHours(updated.hours);
-
-    if (shareCert) {
-      void regenerateShareConfig(shareCert, updated);
-    }
-  };
-
-  const handleCopyToken = async () => {
-    if (!shareConfig) return;
-    try {
-      await navigator.clipboard.writeText(shareConfig.shareToken);
-      setTokenCopied(true);
-      window.setTimeout(() => setTokenCopied(false), 1800);
+      const url = await fetchCertificatePdfObjectUrl(item.id, 'owner');
+      if (activePdfUrl) URL.revokeObjectURL(activePdfUrl);
+      setActivePdfUrl(url);
     } catch {
-      // Ignore clipboard failure
+      setActivePdfUrl(null);
     }
   };
 
-  const handleOpenInRecruiter = () => {
-    if (!shareConfig) return;
-    const token = shareConfig.shareToken;
-    setShareCert(null);
-    navigate(`/recruiter?token=${encodeURIComponent(token)}`);
+  const handleReverify = async (item: BackendCertificateItem) => {
+    setReVerifyingId(item.id);
+    try {
+      const report = await verifyCertificateOnBackend(item.id);
+      setActiveReport(report);
+      await loadPortfolio();
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Re-verification failed');
+    } finally {
+      setReVerifyingId(null);
+    }
   };
+
+  const openShareModal = async (item: BackendCertificateItem) => {
+    setShareTarget(item);
+    setRecruiterIdentifier('');
+    setFieldPrivacy({ ...DEFAULT_FIELD_PRIVACY });
+    setQrCopied(false);
+    setShareError(null);
+    setShareSuccess(null);
+    try {
+      const shares = await listCertificateSharesOnBackend(item.id);
+      setExistingShares(shares);
+    } catch {
+      setExistingShares([]);
+    }
+  };
+
+  const handleGrantShare = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!shareTarget) return;
+    const trimmed = recruiterIdentifier.trim();
+    if (!trimmed) {
+      setShareError('Enter the recruiter email address or Supabase User ID.');
+      return;
+    }
+    setSharingBusy(true);
+    setShareError(null);
+    setShareSuccess(null);
+    try {
+      const expiresAt = new Date(Date.now() + Number(expiryDays) * 86400_000).toISOString();
+      const isUuid = /^[0-9a-f-]{36}$/i.test(trimmed);
+      await shareCertificateOnBackend(shareTarget.id, {
+        ...(isUuid ? { recruiterId: trimmed } : { recruiterEmail: trimmed }),
+        expiresAt,
+        privacySettings: fieldPrivacy,
+      });
+      setShareSuccess(`Certificate shared with ${trimmed} with server-enforced privacy redaction.`);
+      setRecruiterIdentifier('');
+      const shares = await listCertificateSharesOnBackend(shareTarget.id);
+      setExistingShares(shares);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Unable to share certificate');
+    } finally {
+      setSharingBusy(false);
+    }
+  };
+
+  const handleRevokeShare = async (shareId: string) => {
+    if (!shareTarget) return;
+    try {
+      await revokeCertificateShareOnBackend(shareTarget.id, shareId);
+      const shares = await listCertificateSharesOnBackend(shareTarget.id);
+      setExistingShares(shares);
+    } catch (err) {
+      setShareError(err instanceof Error ? err.message : 'Unable to revoke share');
+    }
+  };
+
+  const stats = useMemo(() => {
+    const counts = { total: liveItems.length, verified: 0, suspicious: 0, inconclusive: 0 };
+    for (const item of liveItems) {
+      const status = item.latestVerification?.finalStatus;
+      if (status === 'VERIFIED') counts.verified++;
+      else if (status === 'SUSPICIOUS') counts.suspicious++;
+      else counts.inconclusive++;
+    }
+    return counts;
+  }, [liveItems]);
+
+  const filteredLiveItems = useMemo(() => {
+    if (statusFilter === 'ALL') return liveItems;
+    return liveItems.filter(
+      (item) => (item.latestVerification?.finalStatus ?? 'INCONCLUSIVE') === statusFilter
+    );
+  }, [liveItems, statusFilter]);
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-      {/* Header */}
-      <div className="flex flex-col gap-4 border-b border-slate-800 pb-6 md:flex-row md:items-end md:justify-between">
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="font-mono text-xs uppercase tracking-widest text-cyan-400">
-            Student Identity Wallet
+          <h1 className="text-2xl font-bold text-white tracking-tight">Student Credential Portal</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Upload Coursera or academic PDFs for cybersecurity forensics, official verification, and secure recruiter sharing.
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-white sm:text-3xl">
-            Student Credential Vault &amp; Selective Disclosure
-          </h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-slate-400">
-            Upload academic certificates, inspect PDF metadata anomalies, and share
-            zero-trust QR tokens without exposing personal address or phone data.
-          </p>
-        </div>
-
-        {/* Summary Counters */}
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          <div className="rounded-xl border border-slate-800 bg-[#0F172A] px-3.5 py-2.5 transition-all hover:border-cyan-500/40">
-            <div className="text-[11px] text-slate-400">Total</div>
-            <div className="font-mono text-lg font-bold text-white">
-              {stats.total}
-            </div>
-          </div>
-          <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-2.5">
-            <div className="text-[11px] text-cyan-300">Issuer-Signed</div>
-            <div className="font-mono text-lg font-bold text-cyan-200">
-              {stats.issuerSigned}
-            </div>
-          </div>
-          <div className="rounded-xl border border-slate-600/40 bg-slate-800/40 px-3.5 py-2.5">
-            <div className="text-[11px] text-slate-300">Self-Uploaded</div>
-            <div className="font-mono text-lg font-bold text-slate-100">
-              {stats.studentUploaded}
-            </div>
-          </div>
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5">
-            <div className="text-[11px] text-rose-300">Flagged / Revoked</div>
-            <div className="font-mono text-lg font-bold text-rose-200">
-              {stats.flagged}
-            </div>
-          </div>
         </div>
       </div>
 
-      {/* Secure Certificate Upload Zone */}
-      <section className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 transition-all hover:border-cyan-500/40 sm:p-6">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
+      <AuthGateCard portalRole="STUDENT" portalLabel="Student Portal" onSessionChange={setAuthUser} />
+
+      {/* Summary Cards */}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+          <p className="text-xs text-slate-400">Total Uploaded</p>
+          <p className="mt-1 text-2xl font-bold text-white">{stats.total}</p>
+        </div>
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-4">
+          <p className="text-xs text-emerald-300">Verified</p>
+          <p className="mt-1 text-2xl font-bold text-emerald-200">{stats.verified}</p>
+        </div>
+        <div className="rounded-2xl border border-rose-500/30 bg-rose-950/20 p-4">
+          <p className="text-xs text-rose-300">Suspicious</p>
+          <p className="mt-1 text-2xl font-bold text-rose-200">{stats.suspicious}</p>
+        </div>
+        <div className="rounded-2xl border border-amber-500/30 bg-amber-950/20 p-4">
+          <p className="text-xs text-amber-300">Inconclusive</p>
+          <p className="mt-1 text-2xl font-bold text-amber-200">{stats.inconclusive}</p>
+        </div>
+      </div>
+
+      {/* Upload & PDF Preview Section */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-4">
+          <h2 className="text-base font-semibold text-white flex items-center gap-2">
             <UploadCloud className="h-5 w-5 text-cyan-400" />
-            <h2 className="text-lg font-semibold text-white">
-              Secure Certificate Upload Zone
-            </h2>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-300">
-            <Lock className="h-3.5 w-3.5 text-cyan-400" />
-            Client-Side SHA-256 + Metadata Scan
-          </span>
-        </div>
+            Upload Certificate PDF
+          </h2>
 
-        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-          <div>
-            <label
-              htmlFor="doc-type-select"
-              className="block text-xs font-medium text-slate-300"
-            >
-              Document Category
-            </label>
-            <select
-              id="doc-type-select"
-              value={selectedDocType}
-              onChange={(e) => setSelectedDocType(e.target.value as DocumentType)}
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-sm text-slate-100 focus:border-cyan-400 focus:outline-none"
-            >
-              {DOCUMENT_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="md:col-span-2">
-            <label
-              htmlFor="cert-title-input"
-              className="block text-xs font-medium text-slate-300"
-            >
-              Credential Title (optional — defaults to filename)
-            </label>
-            <input
-              id="cert-title-input"
-              type="text"
-              value={customTitle}
-              onChange={(e) => setCustomTitle(e.target.value)}
-              placeholder="e.g., Google Cloud Professional Cloud Architect"
-              className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDragging(true);
-          }}
-          onDragLeave={() => setIsDragging(false)}
-          onDrop={handleDrop}
-          className={`mt-4 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-colors sm:p-8 ${
-            isDragging
-              ? 'border-cyan-400 bg-cyan-500/10'
-              : 'border-slate-700 bg-slate-950/60 hover:border-slate-600'
-          }`}
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/*"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-
-          {uploading ? (
-            <div className="flex flex-col items-center gap-3 py-2">
-              <Loader2 className="h-8 w-8 animate-spin text-cyan-400" />
-              <div className="text-sm font-semibold text-white">
-                Running Multi-Stage Cybersecurity Scan…
-              </div>
-              <div className="flex flex-wrap justify-center gap-2">
-                {SCAN_STAGES.map((stage, idx) => (
-                  <span
-                    key={stage}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-mono transition-colors ${
-                      idx <= scanStageIndex
-                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                        : 'border-slate-800 bg-slate-900 text-slate-500'
-                    }`}
-                  >
-                    {idx < scanStageIndex ? '✓ ' : idx === scanStageIndex ? '● ' : '○ '}
-                    {stage}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-cyan-500/30 bg-cyan-500/10 text-cyan-300">
-                <UploadCloud className="h-6 w-6" />
-              </div>
-              <p className="mt-3 text-sm font-medium text-slate-200">
-                Drag and drop your PDF or image certificate here
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Student uploads are tagged{' '}
-                <span className="font-semibold text-slate-200">
-                  Unsigned Student Submission
-                </span>{' '}
-                with real SHA-256 hashing — never falsely marked issuer-verified.
-              </p>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-cyan-400 cursor-pointer"
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Credential Type</label>
+              <select
+                value={selectedDocType}
+                onChange={(e) => setSelectedDocType(e.target.value as DocumentType)}
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
               >
-                <FileText className="h-4 w-4" />
-                <span>Select PDF / Image File</span>
-              </button>
-            </>
-          )}
-        </div>
-
-        {uploadSuccessMsg && (
-          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200 sm:text-sm">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
-            <span>{uploadSuccessMsg}</span>
+                {DOCUMENT_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Title (Optional)</label>
+              <input
+                type="text"
+                value={customTitle}
+                onChange={(e) => setCustomTitle(e.target.value)}
+                placeholder="e.g. Java Programming — Coursera"
+                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+              />
+            </div>
           </div>
-        )}
 
-        {uploadError && (
-          <div className="mt-4 flex items-center gap-2.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200 sm:text-sm">
-            <ShieldAlert className="h-4 w-4 shrink-0 text-rose-400" />
-            <span>{uploadError}</span>
-          </div>
-        )}
-      </section>
-
-      {/* Certificate Portfolio Grid */}
-      <section className="mt-10">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-xl font-bold text-white">
-              Credential Portfolio
-            </h2>
-            <p className="text-xs text-slate-400">
-              Click any credential card to inspect PDF metadata, anomalies, and ledger
-              proofs.
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragging(false);
+              handleFileSelection(e.dataTransfer.files?.[0]);
+            }}
+            onClick={() => fileInputRef.current?.click()}
+            className={`rounded-2xl border-2 border-dashed p-8 text-center transition-colors cursor-pointer ${
+              isDragging
+                ? 'border-cyan-400 bg-cyan-500/10'
+                : 'border-slate-700 bg-slate-950/60 hover:border-cyan-500/50'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              className="hidden"
+              onChange={(e) => handleFileSelection(e.target.files?.[0])}
+            />
+            <FileText className="mx-auto h-10 w-10 text-cyan-400" />
+            <p className="mt-3 text-sm font-medium text-white">
+              {selectedFile ? selectedFile.name : 'Drag & drop your certificate PDF here, or click to browse'}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              {selectedFile
+                ? `${(selectedFile.size / 1024).toFixed(1)} KB · Ready for verification`
+                : 'PDF only · Max 10 MB'}
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {(
-              [
-                { id: 'ALL', label: 'All Credentials' },
-                { id: 'ISSUER_SIGNED', label: 'Issuer-Signed' },
-                { id: 'STUDENT_UPLOADED', label: 'Unsigned Student' },
-                { id: 'FLAGGED', label: 'Flagged / Revoked' },
-              ] as const
-            ).map((tab) => (
+          {uploading && (
+            <div className="rounded-xl border border-cyan-500/30 bg-cyan-950/25 p-3 text-xs text-cyan-200 flex items-center gap-2.5">
+              <Loader2 className="h-4 w-4 animate-spin shrink-0 text-cyan-400" />
+              <span>{UPLOAD_STAGES[stageIndex]}</span>
+            </div>
+          )}
+
+          {uploadError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-3 text-xs text-rose-200 flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400 mt-0.5" />
+              <span>{uploadError}</span>
+            </div>
+          )}
+
+          {uploadSuccess && (
+            <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/30 p-3 text-xs text-emerald-200 flex items-start gap-2">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400 mt-0.5" />
+              <span>{uploadSuccess}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={!selectedFile || uploading}
+            onClick={() => void handleUploadAndVerify()}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+          >
+            {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+            Upload & Run Verification Pipeline
+          </button>
+        </div>
+
+        {/* Live PDF Preview */}
+        <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 flex flex-col">
+          <h2 className="text-base font-semibold text-white mb-3">PDF Preview</h2>
+          {previewObjectUrl ? (
+            <iframe
+              src={previewObjectUrl}
+              title="Selected Certificate PDF Preview"
+              className="w-full flex-1 min-h-[320px] rounded-xl border border-slate-800 bg-slate-950"
+            />
+          ) : (
+            <div className="flex-1 min-h-[320px] rounded-xl border border-slate-800 bg-slate-950/60 flex flex-col items-center justify-center text-center p-6 text-xs text-slate-400">
+              <FileText className="h-8 w-8 text-slate-600 mb-2" />
+              Select a PDF certificate to preview its rendered pages before uploading.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Certificate History */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-base font-semibold text-white">Submitted Certificates & Verification Status</h2>
+          <div className="flex flex-wrap gap-1.5 text-xs">
+            {(['ALL', 'VERIFIED', 'SUSPICIOUS', 'INCONCLUSIVE'] as const).map((status) => (
               <button
-                key={tab.id}
+                key={status}
                 type="button"
-                onClick={() => setFilter(tab.id)}
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                  filter === tab.id
-                    ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                    : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                onClick={() => setStatusFilter(status)}
+                className={`rounded-lg px-3 py-1.5 font-medium border cursor-pointer ${
+                  statusFilter === status
+                    ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
+                    : 'border-slate-800 bg-slate-950 text-slate-400 hover:text-white'
                 }`}
               >
-                {tab.label}
+                {status}
               </button>
             ))}
           </div>
         </div>
 
+        {loadError && (
+          <p className="rounded-xl border border-rose-500/30 bg-rose-950/25 p-3 text-xs text-rose-200">
+            {loadError}
+          </p>
+        )}
+
         {loading ? (
-          <div className="mt-8 flex items-center justify-center gap-3 rounded-2xl border border-slate-800 bg-[#0F172A]/60 py-14 text-sm text-slate-400">
-            <Loader2 className="h-5 w-5 animate-spin text-cyan-400" />
-            <span>Loading student credential portfolio…</span>
+          <div className="py-10 text-center text-sm text-slate-400 flex items-center justify-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading certificates…
           </div>
-        ) : filteredCertificates.length === 0 ? (
-          <div className="mt-8 rounded-2xl border border-slate-800 bg-[#0F172A]/60 py-12 text-center text-sm text-slate-400">
-            No credentials match this filter.
+        ) : isLiveSession ? (
+          filteredLiveItems.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-400">
+              No certificates found for this filter. Upload a Coursera PDF above to begin.
+            </p>
+          ) : (
+            <div className="space-y-3">
+              {filteredLiveItems.map((item) => {
+                const report = item.latestVerification;
+                const finalStatus = report?.finalStatus ?? 'INCONCLUSIVE';
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 flex flex-wrap items-center justify-between gap-4"
+                  >
+                    <div className="space-y-1 min-w-[240px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-white text-sm">
+                          {item.metadata?.title ||
+                            report?.extractedDetails.courseName?.raw ||
+                            item.metadata?.fileName ||
+                            'Certificate PDF'}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold border ${
+                            finalStatus === 'VERIFIED'
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                              : finalStatus === 'SUSPICIOUS'
+                                ? 'border-rose-500/40 bg-rose-500/15 text-rose-300'
+                                : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                          }`}
+                        >
+                          {finalStatus === 'VERIFIED' ? (
+                            <ShieldCheck className="h-3 w-3" />
+                          ) : finalStatus === 'SUSPICIOUS' ? (
+                            <ShieldAlert className="h-3 w-3" />
+                          ) : (
+                            <HelpCircle className="h-3 w-3" />
+                          )}
+                          {finalStatus}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-400">
+                        Holder: {report?.extractedDetails.holderName?.raw ?? 'Not extracted'} · Uploaded{' '}
+                        {new Date(item.createdAt).toLocaleString()}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(item.sha256);
+                          setCopiedId(item.id);
+                          setTimeout(() => setCopiedId(null), 1500);
+                        }}
+                        className="inline-flex items-center gap-1 font-mono text-[11px] text-cyan-300 hover:underline cursor-pointer"
+                      >
+                        <Fingerprint className="h-3 w-3" />
+                        SHA-256: {item.sha256.slice(0, 20)}…
+                        {copiedId === item.id ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenReport(item)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        View Report & PDF
+                      </button>
+                      <button
+                        type="button"
+                        disabled={reVerifyingId === item.id}
+                        onClick={() => void handleReverify(item)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/40 cursor-pointer"
+                      >
+                        {reVerifyingId === item.id && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        Re-Verify
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void openShareModal(item)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/40 px-3 py-1.5 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+                      >
+                        <Share2 className="h-3.5 w-3.5" />
+                        Share with Recruiter
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : import.meta.env.DEV ? (
+          <div className="space-y-2">
+            <p className="text-xs text-amber-300 bg-amber-950/30 border border-amber-500/30 rounded-lg px-3 py-2">
+              Development Sample Fixtures (sign in with Supabase Auth to view and verify live certificates):
+            </p>
+            {sampleItems.map((c) => (
+              <div key={c.id} className="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs flex justify-between">
+                <span className="text-slate-200 font-medium">{c.title} (Sample)</span>
+                <span className="font-mono text-slate-400">{c.sha256Hash.slice(0, 16)}…</span>
+              </div>
+            ))}
           </div>
         ) : (
-          <div className="mt-6 grid grid-cols-1 gap-5 lg:grid-cols-2">
-            {filteredCertificates.map((cert) => {
-              const primaryStatus = getPrimarySecurityStatus({
-                revocationStatus: cert.revocationStatus,
-                fraudRiskScore: cert.fraudRiskScore,
-                isTrustedIssuer: cert.isTrustedIssuer,
-                signatureStatus: cert.signatureStatus,
-              });
-
-              const riskBarColor =
-                cert.fraudRiskScore >= 70
-                  ? 'bg-rose-500'
-                  : cert.fraudRiskScore >= 40
-                    ? 'bg-orange-400'
-                    : cert.fraudRiskScore >= 20
-                      ? 'bg-amber-400'
-                      : 'bg-emerald-400';
-
-              return (
-                <article
-                  key={cert.id}
-                  onClick={() => setInspectCert(cert)}
-                  className="group flex flex-col justify-between rounded-2xl border border-slate-800 bg-[#0F172A]/90 p-5 shadow-lg transition-all hover:border-cyan-500/40 hover:bg-[#111B33] cursor-pointer"
-                >
-                  <div>
-                    {/* Top badges */}
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <span className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-0.5 font-mono text-[11px] font-medium text-cyan-300">
-                        {cert.documentType}
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        <StatusBadge status={primaryStatus} showDot />
-                        {cert.signatureStatus === 'VALID' &&
-                          cert.revocationStatus === 'ACTIVE' && (
-                            <StatusBadge status="SIGNATURE_VERIFIED" />
-                          )}
-                        {cert.revocationStatus === 'ACTIVE' &&
-                          cert.signatureStatus !== 'INVALID' && (
-                            <StatusBadge status="INTEGRITY_VERIFIED" />
-                          )}
-                      </div>
-                    </div>
-
-                    {/* Title & Issuer */}
-                    <h3 className="mt-4 text-lg font-bold text-white group-hover:text-cyan-200 transition-colors">
-                      {cert.title}
-                    </h3>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Origin:{' '}
-                      <span
-                        className={
-                          cert.isTrustedIssuer
-                            ? 'font-medium text-cyan-300'
-                            : 'font-medium text-slate-300'
-                        }
-                      >
-                        {cert.issuerName}
-                      </span>
-                    </p>
-
-                    {/* SHA-256 fingerprint */}
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-4 rounded-xl border border-slate-800 bg-slate-950/90 p-3"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
-                          <Fingerprint className="h-3.5 w-3.5 text-cyan-400" />
-                          SHA-256 Fingerprint
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleCopyHash(cert.id, cert.sha256Hash)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 hover:border-cyan-500/40 hover:text-cyan-200 cursor-pointer"
-                        >
-                          {copiedId === cert.id ? (
-                            <>
-                              <Check className="h-3 w-3 text-emerald-400" />
-                              <span className="text-emerald-300">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="h-3 w-3" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <p className="mt-1.5 break-all font-mono text-xs text-slate-200">
-                        {cert.sha256Hash}
-                      </p>
-                    </div>
-
-                    {/* Blockchain & Fraud-Risk Score */}
-                    <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3">
-                        <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
-                          <Layers className="h-3.5 w-3.5 text-emerald-400" />
-                          <span>Blockchain Ledger</span>
-                        </div>
-                        <div className="mt-1 flex items-center justify-between gap-2">
-                          <span className="font-mono text-xs font-semibold text-slate-100">
-                            Block #{cert.blockIndex}
-                          </span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
-                            {cert.ledgerMode}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-slate-400">
-                            AI Fraud-Risk Indicator
-                          </span>
-                          <span className="font-mono font-semibold text-slate-100">
-                            {cert.fraudRiskScore}/100
-                          </span>
-                        </div>
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                          <div
-                            className={`h-full rounded-full ${riskBarColor}`}
-                            style={{ width: `${cert.fraudRiskScore}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Card Footer Actions */}
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-4"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setInspectCert(cert)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-slate-600 hover:bg-slate-800 cursor-pointer"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-                      <span>Security Scan &amp; Metadata</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openShareModal(cert)}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/40 px-3 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
-                    >
-                      <QrCode className="h-3.5 w-3.5" />
-                      <span>Privacy Share &amp; QR</span>
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+          <p className="py-8 text-center text-sm text-slate-400">
+            Sign in with your Student account to view and manage your private certificates.
+          </p>
         )}
-      </section>
+      </div>
 
-      {/* Security Scan & Metadata Modal */}
-      {inspectCert && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Security Scan and Metadata Inspection"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setInspectCert(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700 bg-[#0B1221] p-5 shadow-2xl sm:p-6"
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
-              <div>
-                <p className="font-mono text-xs uppercase tracking-wider text-cyan-400">
-                  Cybersecurity Scan &amp; PDF Forensics
-                </p>
-                <h3 className="mt-1 text-lg font-bold text-white">
-                  {inspectCert.title}
-                </h3>
-                <p className="mt-0.5 font-mono text-xs text-slate-400">
-                  {inspectCert.fileName}
-                </p>
-              </div>
+      {/* Verification Report & PDF Modal */}
+      {activeReport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
+          <div className="w-full max-w-5xl rounded-2xl border border-slate-800 bg-[#0A101E] p-6 max-h-[92vh] overflow-y-auto space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-lg font-bold text-white">Certificate Verification Report</h3>
               <button
                 type="button"
-                onClick={() => setInspectCert(null)}
-                aria-label="Close metadata modal"
-                className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                onClick={() => {
+                  setActiveReport(null);
+                  if (activePdfUrl) {
+                    URL.revokeObjectURL(activePdfUrl);
+                    setActivePdfUrl(null);
+                  }
+                }}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="mt-4 flex flex-wrap gap-2">
-              <StatusBadge
-                status={getPrimarySecurityStatus({
-                  revocationStatus: inspectCert.revocationStatus,
-                  fraudRiskScore: inspectCert.fraudRiskScore,
-                  isTrustedIssuer: inspectCert.isTrustedIssuer,
-                  signatureStatus: inspectCert.signatureStatus,
-                })}
-                size="md"
-                showDot
-              />
-              {inspectCert.signatureStatus === 'VALID' && (
-                <StatusBadge status="SIGNATURE_VERIFIED" size="md" />
-              )}
-            </div>
+            <VerificationReportView report={activeReport} />
 
-            {/* PDF Metadata Grid */}
-            <div className="mt-5 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                PDF Metadata Analysis
-              </h4>
-              <dl className="mt-3 grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-                <div>
-                  <dt className="text-slate-300">Producer</dt>
-                  <dd className="mt-0.5 font-mono text-slate-200 break-words">
-                    {inspectCert.pdfMetadata.producer}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate-300">Creator</dt>
-                  <dd className="mt-0.5 font-mono text-slate-200 break-words">
-                    {inspectCert.pdfMetadata.creator}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate-300">Created Date</dt>
-                  <dd className="mt-0.5 font-mono text-slate-200">
-                    {new Date(inspectCert.pdfMetadata.createdDate).toLocaleString()}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate-300">Modified Date</dt>
-                  <dd className="mt-0.5 font-mono text-slate-200">
-                    {new Date(inspectCert.pdfMetadata.modifiedDate).toLocaleString()}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate-300">Embedded Font Count</dt>
-                  <dd className="mt-0.5 font-mono text-slate-200">
-                    {inspectCert.pdfMetadata.fontCount}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-slate-300">Digital Signature</dt>
-                  <dd className="mt-0.5 font-mono text-slate-200">
-                    {inspectCert.signatureAlgorithm} ({inspectCert.signatureStatus})
-                  </dd>
-                </div>
-              </dl>
-            </div>
-
-            {/* SHA-256 & Ledger */}
-            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                Cryptographic Fingerprint &amp; Ledger Anchor
-              </h4>
-              <div className="mt-2 space-y-2 text-xs">
-                <div>
-                  <span className="text-slate-300">SHA-256 Hash:</span>
-                  <p className="mt-0.5 break-all font-mono text-emerald-300">
-                    {inspectCert.sha256Hash}
-                  </p>
-                </div>
-                <div>
-                  <span className="text-slate-300">
-                    Blockchain Tx Hash (Block #{inspectCert.blockIndex} •{' '}
-                    {inspectCert.ledgerMode}):
-                  </span>
-                  <p className="mt-0.5 break-all font-mono text-cyan-300">
-                    {inspectCert.blockchainTxHash}
-                  </p>
-                </div>
+            {activePdfUrl && (
+              <div className="space-y-2 pt-2">
+                <h4 className="text-sm font-semibold text-white">Uploaded PDF Document</h4>
+                <iframe
+                  src={activePdfUrl}
+                  title="Stored Certificate PDF"
+                  className="w-full h-[380px] rounded-xl border border-slate-800 bg-slate-950"
+                />
               </div>
-            </div>
-
-            {/* Anomalies */}
-            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-              <div className="flex items-center justify-between">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Anomaly Indicators
-                </h4>
-                <span className="font-mono text-xs text-slate-400">
-                  Fraud-Risk Score: {inspectCert.fraudRiskScore}/100
-                </span>
-              </div>
-              {inspectCert.anomalies.length === 0 ? (
-                <p className="mt-2 flex items-center gap-2 text-xs text-emerald-300">
-                  <ShieldCheck className="h-4 w-4" />
-                  <span>No structural or metadata anomalies detected.</span>
-                </p>
-              ) : (
-                <ul className="mt-2 space-y-1.5 text-xs text-orange-200">
-                  {inspectCert.anomalies.map((anomaly) => (
-                    <li key={anomaly} className="flex items-start gap-2">
-                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-orange-400" />
-                      <span>{anomaly}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              <p className="mt-3 text-[11px] italic text-slate-300">
-                Risk assessment indicator only — not definitive proof of forgery.
-              </p>
-            </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* Privacy-Preserving Share & QR Modal */}
-      {shareCert && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Privacy-Preserving Share and QR Code"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-          onClick={() => setShareCert(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-700 bg-[#0B1221] p-5 shadow-2xl sm:p-6"
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-slate-800 pb-4">
-              <div>
-                <p className="font-mono text-xs uppercase tracking-wider text-cyan-400">
-                  Zero-Trust Selective Disclosure
-                </p>
-                <h3 className="mt-1 text-lg font-bold text-white">
-                  Share Credential via Scoped QR Token
-                </h3>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  {shareCert.title}
-                </p>
-              </div>
+      {/* Share with Recruiter Modal (Server-Enforced Privacy Redaction + Static QR) */}
+      {shareTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-[#0A101E] p-6 space-y-5 max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <QrCode className="h-5 w-5 text-cyan-400" />
+                Share Certificate with Recruiter
+              </h3>
               <button
                 type="button"
-                onClick={() => setShareCert(null)}
-                aria-label="Close share modal"
-                className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-white cursor-pointer"
+                onClick={() => setShareTarget(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5" />
               </button>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-6 md:grid-cols-2">
-              {/* Privacy Toggles */}
-              <div className="space-y-3">
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  Privacy &amp; Disclosure Controls
-                </h4>
-
-                <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-white">
-                      {selectiveOnly ? (
-                        <EyeOff className="h-3.5 w-3.5 text-cyan-400" />
-                      ) : (
-                        <Eye className="h-3.5 w-3.5 text-slate-400" />
-                      )}
-                      <span>Prove Threshold / Qualification Only</span>
-                    </div>
-                    <p className="mt-1 text-[11px] text-slate-400">
-                      Shares proof of eligibility without exposing full transcript rows.
-                    </p>
-                  </div>
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              <form onSubmit={handleGrantShare} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">
+                    Recruiter Email or Supabase User ID
+                  </label>
                   <input
-                    type="checkbox"
-                    checked={selectiveOnly}
-                    onChange={(e) =>
-                      handleToggleShareOption({ selective: e.target.checked })
-                    }
-                    className="mt-1 h-4 w-4 accent-cyan-400"
+                    type="text"
+                    required
+                    value={recruiterIdentifier}
+                    onChange={(e) => setRecruiterIdentifier(e.target.value)}
+                    placeholder="recruiter@company.com or UUID"
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
                   />
-                </label>
-
-                <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
-                  <div>
-                    <div className="text-xs font-semibold text-white">
-                      Hide Personal Residential Address
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
-                      Redacts home address from recruiter report payload.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={hideAddress}
-                    onChange={(e) =>
-                      handleToggleShareOption({ hideAddr: e.target.checked })
-                    }
-                    className="mt-1 h-4 w-4 accent-cyan-400"
-                  />
-                </label>
-
-                <label className="flex items-start justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3 cursor-pointer">
-                  <div>
-                    <div className="text-xs font-semibold text-white">
-                      Hide Personal Phone Number
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-400">
-                      Prevents contact PII leakage during verification.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={hidePhone}
-                    onChange={(e) =>
-                      handleToggleShareOption({ hideTel: e.target.checked })
-                    }
-                    className="mt-1 h-4 w-4 accent-cyan-400"
-                  />
-                </label>
+                </div>
 
                 <div>
-                  <label
-                    htmlFor="share-expiry-select"
-                    className="block text-xs font-medium text-slate-300"
-                  >
-                    Token Expiration Window
-                  </label>
+                  <label className="block text-xs font-medium text-slate-300 mb-1">Expiration Window</label>
                   <select
-                    id="share-expiry-select"
-                    value={expiryHours}
-                    onChange={(e) =>
-                      handleToggleShareOption({ hours: e.target.value })
-                    }
-                    className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
+                    value={expiryDays}
+                    onChange={(e) => setExpiryDays(e.target.value)}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white focus:border-cyan-500 focus:outline-none"
                   >
-                    <option value="1">1 Hour (Single Interview)</option>
-                    <option value="24">24 Hours</option>
-                    <option value="168">7 Days</option>
-                    <option value="720">30 Days</option>
+                    <option value="1">24 Hours</option>
+                    <option value="7">7 Days</option>
+                    <option value="30">30 Days</option>
                   </select>
                 </div>
-              </div>
 
-              {/* Live QR Code Display */}
-              <div className="flex flex-col items-center justify-between rounded-2xl border border-slate-800 bg-slate-950/80 p-4 text-center">
-                {shareLoading || !shareConfig ? (
-                  <div className="flex h-48 items-center justify-center">
-                    <Loader2 className="h-7 w-7 animate-spin text-cyan-400" />
-                  </div>
-                ) : (
-                  <>
-                    <div className="rounded-xl bg-white p-3 shadow-lg">
-                      <QRCodeSVG
-                        value={shareConfig.qrPayload}
-                        size={168}
-                        level="M"
-                        bgColor="#FFFFFF"
-                        fgColor="#060A13"
-                      />
-                    </div>
-
-                    <div className="mt-3 w-full">
-                      <div className="text-[11px] text-slate-400">
-                        Scoped Share Token
-                      </div>
-                      <div className="mt-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-mono text-xs font-semibold text-cyan-300 break-all">
-                        {shareConfig.shareToken}
-                      </div>
-                      <div className="mt-1 text-[10px] text-slate-300">
-                        Expires: {new Date(shareConfig.expiresAt).toLocaleString()}
-                      </div>
-                    </div>
-
-                    <div className="mt-4 flex w-full flex-col gap-2">
+                <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-3 space-y-2">
+                  <p className="text-xs font-semibold text-slate-200">
+                    Server-Enforced Privacy Redaction
+                  </p>
+                  {(
+                    [
+                      ['showFullName', 'Disclose Candidate Name'],
+                      ['showIssuingOrganization', 'Disclose Issuing Platform / Org'],
+                      ['showDegreeTitle', 'Disclose Course / Degree Title'],
+                      ['showExactCgpa', 'Disclose Exact Grade / Score'],
+                      ['showHomeAddress', 'Disclose Home Address'],
+                      ['showPhoneNumber', 'Disclose Phone Number'],
+                    ] as Array<[keyof FieldPrivacySettings, string]>
+                  ).map(([key, label]) => {
+                    const enabled = fieldPrivacy[key];
+                    return (
                       <button
+                        key={key}
                         type="button"
-                        onClick={handleCopyToken}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800 cursor-pointer"
+                        onClick={() =>
+                          setFieldPrivacy((prev) => ({ ...prev, [key]: !prev[key] }))
+                        }
+                        className="w-full flex items-center justify-between rounded-lg border border-slate-800 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200 hover:border-cyan-500/40 cursor-pointer"
                       >
-                        {tokenCopied ? (
-                          <>
-                            <Check className="h-3.5 w-3.5 text-emerald-400" />
-                            <span className="text-emerald-300">Token Copied!</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3.5 w-3.5" />
-                            <span>Copy Share Token</span>
-                          </>
-                        )}
+                        <span>{label}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 font-semibold ${
+                            enabled ? 'text-emerald-300' : 'text-amber-300'
+                          }`}
+                        >
+                          {enabled ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                          {enabled ? 'Visible' : 'Redacted'}
+                        </span>
                       </button>
-                      <button
-                        type="button"
-                        onClick={handleOpenInRecruiter}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 cursor-pointer"
-                      >
-                        <span>Open in Recruiter Portal</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </>
+                    );
+                  })}
+                </div>
+
+                {shareError && (
+                  <p className="rounded-lg border border-rose-500/30 bg-rose-950/30 px-3 py-2 text-xs text-rose-200">
+                    {shareError}
+                  </p>
                 )}
+                {shareSuccess && (
+                  <p className="rounded-lg border border-emerald-500/30 bg-emerald-950/30 px-3 py-2 text-xs text-emerald-200">
+                    {shareSuccess}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={sharingBusy}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+                >
+                  {sharingBusy && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Grant Authorized Recruiter Access
+                </button>
+              </form>
+
+              {/* Static Scoped QR Code */}
+              <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 flex flex-col items-center justify-center text-center space-y-3">
+                <p className="text-xs font-semibold text-white">Static Verification QR Code</p>
+                <div className="rounded-xl bg-white p-3">
+                  <QRCodeCanvas
+                    value={`${window.location.origin}/recruiter?certificateId=${shareTarget.id}`}
+                    size={168}
+                    level="M"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Recruiters can scan this QR code, but backend authorization still requires an active share grant for their account.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(
+                      `${window.location.origin}/recruiter?certificateId=${shareTarget.id}`
+                    );
+                    setQrCopied(true);
+                    setTimeout(() => setQrCopied(false), 1800);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:border-cyan-500/40 cursor-pointer"
+                >
+                  {qrCopied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                  {qrCopied ? 'Copied Recruiter Link' : 'Copy Recruiter Link'}
+                </button>
               </div>
             </div>
+
+            {existingShares.length > 0 && (
+              <div className="pt-2 border-t border-slate-800 space-y-2">
+                <p className="text-xs font-semibold text-slate-300">Active & Past Shares</p>
+                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                  {existingShares.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs"
+                    >
+                      <div>
+                        <p className="font-mono text-slate-200">Recruiter: {s.recruiterId.slice(0, 12)}…</p>
+                        <p className="text-slate-500">
+                          {s.revokedAt ? 'Revoked' : `Expires ${new Date(s.expiresAt).toLocaleDateString()}`}
+                        </p>
+                      </div>
+                      {!s.revokedAt && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeShare(s.id)}
+                          className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/20 cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          Revoke
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

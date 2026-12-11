@@ -98,8 +98,8 @@ export const Navbar: React.FC = () => {
             onClick={handleRecheckBackend}
             title={
               liveBackend
-                ? 'Connected to Express backend at localhost:5000. Click to re-check.'
-                : 'Backend unreachable — running in standalone browser sandbox with real SHA-256 hashing. Click to re-check.'
+                ? 'Connected to Express backend API. Click to re-check.'
+                : 'Backend unreachable — click to re-check.'
             }
             className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-medium transition-all cursor-pointer ${
               liveBackend
