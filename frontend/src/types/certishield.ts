@@ -1,0 +1,166 @@
+export type SecurityStatus =
+  | 'INTEGRITY_VERIFIED'
+  | 'ISSUER_VERIFIED'
+  | 'SIGNATURE_VERIFIED'
+  | 'UNSIGNED_STUDENT_SUBMISSION'
+  | 'SUSPICIOUS_DOCUMENT'
+  | 'VERIFICATION_PENDING'
+  | 'REVOKED_CREDENTIAL';
+
+export type DocumentType =
+  | 'Degree'
+  | 'Marksheet'
+  | 'Coursera'
+  | 'Google Cloud'
+  | 'Internship'
+  | 'Hackathon'
+  | 'Professional';
+
+export type SignatureStatus = 'VALID' | 'INVALID' | 'UNSIGNED';
+
+export type LedgerMode = 'LOCAL_SIMULATED' | 'ETHEREUM_TESTNET';
+
+export type RevocationStatus = 'ACTIVE' | 'REVOKED';
+
+export interface PdfMetadata {
+  producer: string;
+  creator: string;
+  createdDate: string;
+  modifiedDate: string;
+  fontCount: number;
+}
+
+export interface CertificateRecord {
+  id: string;
+  title: string;
+  documentType: DocumentType;
+  issuerName: string;
+  isTrustedIssuer: boolean;
+  uploadedAt: string;
+  fileName: string;
+  sha256Hash: string;
+  signatureStatus: SignatureStatus;
+  signatureAlgorithm: string;
+  blockchainTxHash: string;
+  blockIndex: number;
+  previousBlockHash: string;
+  ledgerMode: LedgerMode;
+  revocationStatus: RevocationStatus;
+  fraudRiskScore: number;
+  anomalies: string[];
+  pdfMetadata: PdfMetadata;
+  // Optional fields for enhanced verification & selective disclosure UX
+  studentName?: string;
+  credentialCode?: string;
+  signatureFingerprint?: string;
+  thresholdSummary?: string;
+  shareToken?: string;
+}
+
+export interface AuditTrailEntry {
+  id: string;
+  actor: string;
+  action: string;
+  timestamp: string;
+  outcome: 'SUCCESS' | 'WARNING' | 'ALERT' | 'INFO';
+  details?: string;
+}
+
+export interface SecurityVerificationReport {
+  certificateId: string;
+  title: string;
+  documentType: DocumentType;
+  fileName: string;
+  uploadedAt: string;
+  studentLabel: string;
+  selectiveDisclosureApplied: boolean;
+  thresholdStatement?: string;
+  // 1. Document Integrity Status
+  documentIntegrityStatus: {
+    status: SecurityStatus;
+    verified: boolean;
+    summary: string;
+  };
+  // 2. SHA-256 Hash Fingerprint (Registered vs Recalculated)
+  sha256Hash: {
+    registeredHash: string;
+    recalculatedHash: string;
+  };
+  // 3. Hash Comparison Result
+  hashComparisonResult: 'MATCH' | 'MISMATCH';
+  // 4. Digital Signature Status
+  digitalSignatureStatus: {
+    status: SignatureStatus;
+    badge: SecurityStatus;
+    algorithm: string;
+    signatureFingerprint: string;
+    summary: string;
+  };
+  // 5. Issuer Trust Status
+  issuerTrustStatus: {
+    issuerName: string;
+    isTrustedIssuer: boolean;
+    badge: SecurityStatus;
+    registryNote: string;
+  };
+  // 6. Blockchain Ledger Record
+  blockchainRecordStatus: {
+    blockIndex: number;
+    currentBlockHash: string;
+    previousBlockHash: string;
+    ledgerMode: LedgerMode;
+    anchoredAt: string;
+    chainIntegrity: 'ANCHORED' | 'NOT_ANCHORED' | 'REVOCATION_RECORDED';
+  };
+  // 7. PDF Metadata Analysis
+  pdfMetadataAnalysis: {
+    producer: string;
+    creator: string;
+    createdDate: string;
+    modifiedDate: string;
+    fontCount: number;
+    timestampConsistent: boolean;
+    analysisNote: string;
+  };
+  // 8. Document Anomaly Indicators
+  documentAnomalyIndicators: {
+    count: number;
+    severity: 'NONE' | 'LOW' | 'MEDIUM' | 'HIGH';
+    indicators: string[];
+  };
+  // 9. AI-Assisted Fraud-Risk Assessment
+  aiFraudRiskAssessment: {
+    riskScore: number;
+    riskTier: 'LOW' | 'MODERATE' | 'ELEVATED' | 'CRITICAL';
+    badge: SecurityStatus;
+    disclaimer: string;
+    signals: string[];
+  };
+  // 10. Revocation Status
+  revocationStatus: {
+    status: RevocationStatus;
+    badge?: SecurityStatus;
+    checkedAt: string;
+    reason?: string;
+  };
+  // 11. Security Audit Log Trail
+  auditTrail: AuditTrailEntry[];
+}
+
+export interface SharePermissionConfig {
+  certificateId: string;
+  shareToken: string;
+  qrPayload: string;
+  discloseFullDetails: boolean;
+  selectiveDisclosureThresholdOnly: boolean;
+  expiresAt: string;
+  hidePersonalAddress?: boolean;
+  hidePhoneNumber?: boolean;
+}
+
+export interface UploadCertificatePayload {
+  file: File;
+  title?: string;
+  documentType: DocumentType;
+  issuerName?: string;
+}
