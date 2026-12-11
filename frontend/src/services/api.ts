@@ -49,8 +49,9 @@ const SANDBOX_ISSUER_KEY = 'certishield_sandbox_issuer_v1';
 const SANDBOX_ISSUER_AUDIT_KEY = 'certishield_sandbox_issuer_audit_v1';
 const SANDBOX_NONCE_HISTORY_KEY = 'certishield_rotating_nonces_v1';
 
-const NONCE_ACTIVE_WINDOW_MS = 4000;
+const NONCE_ACTIVE_WINDOW_MS = 250;
 const NONCE_GRACE_WINDOW_MS = 15000;
+const MAX_STORED_NONCES = 100;
 
 interface RotatingNonceEntry {
   certificateId: string;
@@ -59,17 +60,22 @@ interface RotatingNonceEntry {
   issuedAt: number;
 }
 
+let inMemoryRotatingNonces: RotatingNonceEntry[] = [];
+
 function loadRotatingNonces(): RotatingNonceEntry[] {
   try {
     const raw = localStorage.getItem(SANDBOX_NONCE_HISTORY_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as RotatingNonceEntry[];
-      if (Array.isArray(parsed)) return parsed;
+      if (Array.isArray(parsed)) {
+        inMemoryRotatingNonces = parsed;
+        return parsed;
+      }
     }
   } catch {
     // Ignore storage read errors
   }
-  return [];
+  return inMemoryRotatingNonces;
 }
 
 export function registerRotatingNonce(
@@ -81,7 +87,7 @@ export function registerRotatingNonce(
   const normalizedToken = shareToken.trim().toUpperCase();
   const normalizedNonce = nonce.trim().toUpperCase();
   const existing = loadRotatingNonces().filter(
-    (entry) => now - entry.issuedAt <= NONCE_GRACE_WINDOW_MS * 4
+    (entry) => now - entry.issuedAt <= NONCE_GRACE_WINDOW_MS * 2
   );
   const filtered = existing.filter(
     (entry) =>
@@ -98,8 +104,9 @@ export function registerRotatingNonce(
       issuedAt: now,
     },
     ...filtered,
-  ].slice(0, 40);
+  ].slice(0, MAX_STORED_NONCES);
 
+  inMemoryRotatingNonces = next;
   try {
     localStorage.setItem(SANDBOX_NONCE_HISTORY_KEY, JSON.stringify(next));
   } catch {
@@ -1393,7 +1400,7 @@ export async function getVerificationReport(
         : 'live';
     const graceLabel =
       nonceCheck.state === 'ACTIVE'
-        ? 'Active 4s TOTP window'
+        ? 'Active 250ms TOTP window'
         : 'Accepted within 15s anti-replay grace window';
     return {
       ...report,

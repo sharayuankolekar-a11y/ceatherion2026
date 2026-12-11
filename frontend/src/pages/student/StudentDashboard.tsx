@@ -55,7 +55,7 @@ const ISSUER_OPTIONS = [
   'Other Organization',
 ] as const;
 
-const QR_ROTATION_INTERVAL_MS = 4000;
+const QR_ROTATION_INTERVAL_MS = 250;
 
 function createAntiReplayNonce(): string {
   const bytes = new Uint8Array(4);
@@ -147,7 +147,7 @@ export const StudentDashboard: React.FC = () => {
 
     const tickTimer = window.setInterval(() => {
       setCountdownNow(Date.now());
-    }, 100);
+    }, 50);
 
     return () => {
       window.clearInterval(rotationTimer);
@@ -398,7 +398,6 @@ export const StudentDashboard: React.FC = () => {
     0,
     Math.min(100, (remainingCycleMs / QR_ROTATION_INTERVAL_MS) * 100)
   );
-  const remainingCycleSec = (remainingCycleMs / 1000).toFixed(1);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
@@ -1137,8 +1136,7 @@ export const StudentDashboard: React.FC = () => {
                         <span className="inline-flex items-center gap-1.5">
                           <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
                           <span>
-                            LIVE ROTATING TOTP QR • Rotating in{' '}
-                            {remainingCycleSec}s
+                            HIGH-FREQUENCY TOTP QR • Rotating every 250ms (4x/sec)
                           </span>
                         </span>
                         <button
@@ -1161,7 +1159,7 @@ export const StudentDashboard: React.FC = () => {
 
                       <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                         <div
-                          className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-100 ease-linear"
+                          className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-75 ease-linear"
                           style={{ width: `${rotationProgressPct}%` }}
                         />
                       </div>
