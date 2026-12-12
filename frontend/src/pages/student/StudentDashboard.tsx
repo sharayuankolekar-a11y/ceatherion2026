@@ -481,7 +481,7 @@ export const StudentDashboard: React.FC = () => {
           {uploading ? (
             <div className="flex items-center gap-3 py-4 text-sm text-gray-200">
               <Loader2 className="h-6 w-6 animate-spin text-blue-400" />
-              <span>Computing SHA-256 fingerprint &amp; storing credential…</span>
+              <span>Extracting fields via PDF.js &amp; Tesseract OCR...</span>
             </div>
           ) : (
             <>

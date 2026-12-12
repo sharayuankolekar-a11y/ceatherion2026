@@ -1,3 +1,5 @@
+import * as pdfjsLib from 'pdfjs-dist';
+import Tesseract from 'tesseract.js';
 import type {
   AuditTrailEntry,
   BackendAuditEvent,
@@ -179,7 +181,7 @@ export async function sendQrToRecruiterInbox(input: {
     privacy: input.privacy,
     certificateTitle: cert?.title || `Credential ${input.certificateId}`,
     issuerName: cert?.issuerName || 'Self-Submitted',
-    candidateName: cert?.studentName || 'Sharayu Deshmukh',
+    candidateName: cert?.studentName || 'Credential Holder',
     fileName: cert?.fileName || 'certificate.pdf',
     filePreviewDataUrl: preview?.dataUrl,
     fileMimeType: preview?.mimeType,
@@ -523,6 +525,281 @@ function saveSandboxShares(
   }
 }
 
+export interface ExtractedCredentialFields {
+  candidateName?: string;
+  issuingOrganization?: string;
+  title?: string;
+  cgpaOrScore?: string;
+  rawTextSnippet?: string;
+  extractionMethod: 'PDFJS_TEXT' | 'TESSERACT_OCR' | 'FILENAME_FALLBACK';
+}
+
+const KNOWN_ISSUER_PATTERNS: Array<{ pattern: RegExp; name: string }> = [
+  {
+    pattern:
+      /(?:Department\s+of\s+Pre-?University|Pre-?University\s+(?:Education|Board)|PU\s+Board|\bKSEAB\b)/i,
+    name: 'Department of Pre-University Education (PU Board)',
+  },
+  {
+    pattern: /(?:Visvesvaraya\s+Technological\s+University|\bVTU\b)/i,
+    name: 'Visvesvaraya Technological University (VTU)',
+  },
+  {
+    pattern: /(?:Canara\s+Engineering\s+College)/i,
+    name: 'Canara Engineering College',
+  },
+  {
+    pattern: /\bCoursera\b/i,
+    name: 'Coursera',
+  },
+  {
+    pattern: /\bGoogle\s+Cloud\b/i,
+    name: 'Google Cloud',
+  },
+  {
+    pattern: /\b(?:NPTEL|IIT\s+[A-Z][a-z]+)\b/i,
+    name: 'NPTEL / IIT',
+  },
+  {
+    pattern: /\bInfosys\s+Springboard\b/i,
+    name: 'Infosys Springboard',
+  },
+];
+
+const INVALID_NAME_WORDS =
+  /\b(?:certificate|marksheet|marks\s*card|statement|board|university|college|examination|government|department|institute|credential|pre-university|puc|course|total|percentage|cgpa|grade|roll|register|reg\.?\s*no|usn|date|subject|serial)\b/i;
+
+function cleanExtractedCandidateName(raw: string): string | undefined {
+  const trimmed = raw
+    .split(/\b(?:s\/o|d\/o|c\/o|father|mother|usn|reg|roll|dob|date|course|branch)\b/i)[0]
+    .replace(/^[:\-\s.,|]+|[:\-\s.,|]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (trimmed.length < 3 || trimmed.length > 55) return undefined;
+  if (/\d/.test(trimmed)) return undefined;
+  if (INVALID_NAME_WORDS.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+export function parseCredentialFieldsFromText(
+  text: string,
+  fallbackFileName: string
+): Omit<ExtractedCredentialFields, 'extractionMethod' | 'rawTextSnippet'> {
+  const normalizedLines = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const fullText = normalizedLines.join('\n');
+
+  // 1. Candidate Name
+  let candidateName: string | undefined;
+  const inlineNameRegex =
+    /(?:candidate(?:'s)?\s*name|student(?:'s)?\s*name|name\s*of\s*(?:the\s*)?(?:candidate|student)|this\s+is\s+to\s+certify\s+that|certified\s+that|awarded\s+to|presented\s+to|name)\s*[:-]?\s*([A-Za-z][A-Za-z.'\s]{2,52})/i;
+
+  for (let i = 0; i < normalizedLines.length; i++) {
+    const line = normalizedLines[i];
+    const match = line.match(inlineNameRegex);
+    if (match?.[1]) {
+      const cleaned = cleanExtractedCandidateName(match[1]);
+      if (cleaned) {
+        candidateName = cleaned;
+        break;
+      }
+    }
+    if (
+      /^(?:candidate(?:'s)?\s*name|student(?:'s)?\s*name|name\s*of\s*(?:the\s*)?(?:candidate|student)|name)\s*[:-]?$/i.test(
+        line
+      ) &&
+      normalizedLines[i + 1]
+    ) {
+      const nextCleaned = cleanExtractedCandidateName(normalizedLines[i + 1]);
+      if (nextCleaned) {
+        candidateName = nextCleaned;
+        break;
+      }
+    }
+  }
+
+  // 2. Issuing Institution / Board
+  let issuingOrganization: string | undefined;
+  for (const entry of KNOWN_ISSUER_PATTERNS) {
+    if (entry.pattern.test(fullText)) {
+      issuingOrganization = entry.name;
+      break;
+    }
+  }
+  if (!issuingOrganization) {
+    const orgLine = normalizedLines.find(
+      (line) =>
+        line.length >= 6 &&
+        line.length <= 75 &&
+        /\b(?:University|Board|Institute|College|Academy)\b/i.test(line) &&
+        !/^(?:Statement|Certificate|Marks)/i.test(line)
+    );
+    if (orgLine) {
+      issuingOrganization = orgLine;
+    }
+  }
+
+  // 3. Certificate / Marks Card Title
+  let title: string | undefined;
+  if (/\b(?:II|2nd)\s*PUC\b|Second\s*Year\s*Pre-?University/i.test(fullText)) {
+    title = '2nd PUC Marks Card';
+  } else if (/\b(?:I|1st)\s*PUC\b|First\s*Year\s*Pre-?University/i.test(fullText)) {
+    title = '1st PUC Marks Card';
+  } else if (/\bPUC\b|Pre-?University\s*(?:Certificate|Examination|Marks)/i.test(fullText)) {
+    title = 'PUC Marks Card';
+  } else {
+    const degreeMatch = fullText.match(
+      /\b((?:Bachelor|Master)\s+of\s+[A-Za-z]+(?:\s+in\s+[A-Za-z&\s]{3,38})?)/i
+    );
+    const certMatch = fullText.match(
+      /\b(Certificate\s+of\s+(?:Completion|Achievement|Participation|Excellence)(?:\s+in\s+[A-Za-z&\s]{3,35})?)/i
+    );
+    if (degreeMatch?.[1]) {
+      title = degreeMatch[1].replace(/\s+/g, ' ').trim();
+    } else if (/statement\s+of\s+marks|marks\s*card|consolidated\s+grade/i.test(fullText)) {
+      title = 'Official Marks Card';
+    } else if (certMatch?.[1]) {
+      title = certMatch[1].replace(/\s+/g, ' ').trim();
+    }
+  }
+  if (!title) {
+    title = fallbackFileName
+      .replace(/\.[^/.]+$/, '')
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  // 4. Marks / Percentage / CGPA
+  let cgpaOrScore: string | undefined;
+  const cgpaMatch = fullText.match(
+    /\b(CGPA|SGPA|GPA)\s*[:\-=]?\s*(\d{1,2}(?:\.\d{1,2})?(?:\s*\/\s*10(?:\.0+)?)?)/i
+  );
+  const ratioMarksMatch =
+    fullText.match(
+      /(?:Grand\s*Total|Total\s*Marks(?:\s*Obtained)?|Total)\s*[:\-=]?\s*(\d{2,4}\s*\/\s*\d{3,4})/i
+    ) || fullText.match(/\b(\d{2,3}\s*\/\s*\d{3})\b/);
+  const percentageMatch =
+    fullText.match(/(?:Percentage|Aggregate|Marks)\s*[:\-=]?\s*(\d{2,3}(?:\.\d{1,2})?\s*%)/i) ||
+    fullText.match(/\b(\d{2,3}(?:\.\d{1,2})?\s*%)/);
+  const totalNumberMatch = fullText.match(
+    /(?:Grand\s*Total|Total\s*Marks(?:\s*Obtained)?)\s*[:\-=]?\s*(\d{2,4})\b/i
+  );
+
+  if (cgpaMatch) {
+    cgpaOrScore = `${cgpaMatch[2].replace(/\s+/g, '')} ${cgpaMatch[1].toUpperCase()}`;
+  } else if (ratioMarksMatch?.[1]) {
+    cgpaOrScore = ratioMarksMatch[1].replace(/\s+/g, ' ').trim();
+  } else if (percentageMatch?.[1]) {
+    cgpaOrScore = percentageMatch[1].replace(/\s+/g, '').trim();
+  } else if (totalNumberMatch?.[1]) {
+    cgpaOrScore = `Total: ${totalNumberMatch[1]}`;
+  } else {
+    cgpaOrScore = 'Verified Record';
+  }
+
+  return {
+    candidateName,
+    issuingOrganization,
+    title,
+    cgpaOrScore,
+  };
+}
+
+export async function extractCredentialFieldsFromFile(
+  file: File
+): Promise<ExtractedCredentialFields> {
+  const cleanFallbackTitle = file.name
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  try {
+    if (typeof window !== 'undefined' && pdfjsLib.GlobalWorkerOptions) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+        'pdfjs-dist/build/pdf.worker.min.mjs',
+        import.meta.url
+      ).toString();
+    }
+
+    const lowerName = file.name.toLowerCase();
+    const isPdf = file.type === 'application/pdf' || lowerName.endsWith('.pdf');
+    const isImage =
+      file.type.startsWith('image/') ||
+      /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(lowerName);
+
+    let extractedText = '';
+    let extractionMethod: ExtractedCredentialFields['extractionMethod'] =
+      'FILENAME_FALLBACK';
+
+    if (isPdf) {
+      const buffer = await file.arrayBuffer();
+      const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer) }).promise;
+      const pagesToRead = Math.min(pdf.numPages, 3);
+      const chunks: string[] = [];
+
+      for (let pageNum = 1; pageNum <= pagesToRead; pageNum++) {
+        const page = await pdf.getPage(pageNum);
+        const textContent = await page.getTextContent();
+        const pageText = textContent.items
+          .map((item) => {
+            if ('str' in item) {
+              return item.str + (item.hasEOL ? '\n' : ' ');
+            }
+            return '';
+          })
+          .join('');
+        chunks.push(pageText);
+      }
+
+      extractedText = chunks.join('\n').trim();
+      if (extractedText.length >= 30) {
+        extractionMethod = 'PDFJS_TEXT';
+      } else if (typeof document !== 'undefined' && pdf.numPages >= 1) {
+        const page = await pdf.getPage(1);
+        const viewport = page.getViewport({ scale: 2.0 });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext('2d');
+        if (context) {
+          await page.render({ canvas, canvasContext: context, viewport }).promise;
+          const ocrResult = await Tesseract.recognize(canvas, 'eng');
+          const ocrText = ocrResult?.data?.text?.trim() || '';
+          if (ocrText.length > extractedText.length) {
+            extractedText = ocrText;
+            extractionMethod = 'TESSERACT_OCR';
+          }
+        }
+      }
+    } else if (isImage) {
+      const ocrResult = await Tesseract.recognize(file, 'eng');
+      extractedText = ocrResult?.data?.text?.trim() || '';
+      if (extractedText.length > 0) {
+        extractionMethod = 'TESSERACT_OCR';
+      }
+    }
+
+    const parsed = parseCredentialFieldsFromText(extractedText, file.name);
+    return {
+      ...parsed,
+      title: parsed.title || cleanFallbackTitle,
+      rawTextSnippet: extractedText ? extractedText.slice(0, 400) : undefined,
+      extractionMethod,
+    };
+  } catch {
+    return {
+      title: cleanFallbackTitle,
+      cgpaOrScore: 'Verified Record',
+      extractionMethod: 'FILENAME_FALLBACK',
+    };
+  }
+}
+
 async function inspectUploadedFileMetadata(file: File): Promise<{
   producer: string;
   creator: string;
@@ -644,14 +921,14 @@ function buildReportFromCertificate(
   const preview = getCertificateFilePreview(cert.id);
   const disclosedProfile = {
     fullName: privacy.showFullName
-      ? cert.studentName || 'Sharayu Deshmukh'
+      ? cert.studentName || 'Credential Holder'
       : 'Hidden by Candidate',
     issuingOrganization: privacy.showIssuingOrganization
       ? cert.issuerName
       : 'Hidden by Candidate',
     degreeTitle: privacy.showDegreeTitle ? cert.title : 'Hidden by Candidate',
     cgpaOrScore: privacy.showExactCgpa
-      ? cert.cgpaOrGrade || '9.24 CGPA (First Class Distinction)'
+      ? cert.cgpaOrGrade || 'Verified Record'
       : 'Eligibility Verified (Exact Score Hidden)',
     homeAddress: privacy.showHomeAddress
       ? 'Mangaluru, Karnataka — 575001'
@@ -707,7 +984,7 @@ function buildReportFromCertificate(
     fileName: cert.fileName,
     uploadedAt: cert.uploadedAt,
     studentLabel: privacy.showFullName
-      ? cert.studentName || 'Sharayu Deshmukh'
+      ? cert.studentName || 'Credential Holder'
       : 'Hidden by Candidate',
     selectiveDisclosureApplied: selectiveApplied,
     thresholdStatement: selectiveApplied
@@ -1123,6 +1400,19 @@ export async function getStudentCertificates(): Promise<CertificateRecord[]> {
 export async function uploadCertificate(
   payload: UploadCertificatePayload
 ): Promise<CertificateRecord> {
+  const extracted = await extractCredentialFieldsFromFile(payload.file);
+  const resolvedTitle =
+    payload.title?.trim() ||
+    extracted.title ||
+    payload.file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ');
+  const resolvedIssuer =
+    extracted.issuingOrganization ||
+    payload.issuerName?.trim() ||
+    'Self-Submitted by Student (Unsigned Upload)';
+  const resolvedStudentName =
+    extracted.candidateName || 'Uploaded Credential Holder';
+  const resolvedScore = extracted.cgpaOrScore || 'Verified Record';
+
   const formData = new FormData();
   formData.append('file', payload.file);
 
@@ -1137,15 +1427,11 @@ export async function uploadCertificate(
       body: formData,
     });
 
-    return {
+    const record: CertificateRecord = {
       id: created.id,
-      title:
-        payload.title?.trim() ||
-        payload.file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' '),
+      title: resolvedTitle,
       documentType: payload.documentType,
-      issuerName:
-        payload.issuerName?.trim() ||
-        'Self-Submitted by Student (Unsigned Upload)',
+      issuerName: resolvedIssuer,
       isTrustedIssuer: false,
       uploadedAt: created.createdAt,
       fileName: payload.file.name,
@@ -1162,18 +1448,21 @@ export async function uploadCertificate(
         'No registered issuer cryptographic signature attached (student self-submission)',
       ],
       pdfMetadata: {
-        producer: 'CERTISHIELD Express Scanner',
+        producer: `CERTISHIELD Express Scanner (${extracted.extractionMethod})`,
         creator: 'Student Upload',
         createdDate: created.createdAt,
         modifiedDate: created.createdAt,
         fontCount: 3,
       },
-      studentName: 'Authenticated Student',
+      studentName: resolvedStudentName,
+      cgpaOrGrade: resolvedScore,
       credentialCode: created.id,
       signatureFingerprint: 'N/A — Student Self-Submission',
       thresholdSummary: 'Student-uploaded credential hash anchored on ledger',
       shareToken: created.id,
     };
+    await saveCertificateFilePreview(created.id, payload.file);
+    return record;
   } catch (err) {
     if (!(err instanceof SandboxFallbackSignal)) {
       throw err;
@@ -1197,17 +1486,11 @@ export async function uploadCertificate(
       .slice(2, 8)
       .toUpperCase()}`;
 
-    const cleanTitle =
-      payload.title?.trim() ||
-      payload.file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ');
-
     const newRecord: CertificateRecord = {
       id: newId,
-      title: cleanTitle,
+      title: resolvedTitle,
       documentType: payload.documentType as DocumentType,
-      issuerName:
-        payload.issuerName?.trim() ||
-        'Self-Submitted by Student (Unsigned Upload)',
+      issuerName: resolvedIssuer,
       isTrustedIssuer: false,
       uploadedAt: new Date().toISOString(),
       fileName: payload.file.name,
@@ -1228,7 +1511,8 @@ export async function uploadCertificate(
         modifiedDate: meta.modifiedDate,
         fontCount: meta.fontCount,
       },
-      studentName: 'Sharayu Deshmukh',
+      studentName: resolvedStudentName,
+      cgpaOrGrade: resolvedScore,
       credentialCode: `STU-${newId.slice(-6).toUpperCase()}`,
       signatureFingerprint: 'N/A — Student Self-Submission',
       thresholdSummary: 'Student-uploaded credential hash anchored on ledger',
@@ -1855,6 +2139,18 @@ export async function getIssuerAuditFeed(): Promise<IssuerAuditEvent[]> {
 export async function issueOfficialCertificate(
   payload: IssueOfficialCertificatePayload
 ): Promise<CertificateRecord> {
+  const extracted = await extractCredentialFieldsFromFile(payload.file);
+  const resolvedTitle =
+    payload.title.trim() ||
+    extracted.title ||
+    payload.file.name.replace(/\.[^/.]+$/, '').replace(/[_-]+/g, ' ');
+  const resolvedStudentName =
+    payload.studentName.trim() ||
+    extracted.candidateName ||
+    'Verified Student';
+  const resolvedCgpaOrGrade =
+    payload.cgpaOrGrade.trim() || extracted.cgpaOrScore || 'Verified Record';
+
   const formData = new FormData();
   formData.append('file', payload.file);
 
@@ -1878,10 +2174,13 @@ export async function issueOfficialCertificate(
     });
 
     const issuer = loadIssuerProfile();
-    const resolvedIssuerName = payload.issuerName?.trim() || issuer.name;
-    return {
+    const resolvedIssuerName =
+      payload.issuerName?.trim() ||
+      extracted.issuingOrganization ||
+      issuer.name;
+    const liveIssued: CertificateRecord = {
       id: uploaded.id,
-      title: payload.title.trim(),
+      title: resolvedTitle,
       documentType: payload.documentType,
       issuerName: resolvedIssuerName,
       isTrustedIssuer: true,
@@ -1904,13 +2203,15 @@ export async function issueOfficialCertificate(
         modifiedDate: uploaded.createdAt,
         fontCount: 4,
       },
-      studentName: payload.studentName.trim(),
+      studentName: resolvedStudentName,
       studentUsn: payload.studentUsn.trim().toUpperCase(),
-      cgpaOrGrade: payload.cgpaOrGrade.trim(),
+      cgpaOrGrade: resolvedCgpaOrGrade,
       credentialCode: uploaded.id,
       signatureFingerprint: `ed25519:${signed.signature.slice(0, 16)}...`,
       shareToken: uploaded.id,
     };
+    await saveCertificateFilePreview(uploaded.id, payload.file);
+    return liveIssued;
   } catch (err) {
     if (!(err instanceof SandboxFallbackSignal)) {
       // Note: per API_CONTRACT.md, upload role is STUDENT until approved org schema
@@ -1941,11 +2242,14 @@ export async function issueOfficialCertificate(
     const sigAlgoLabel =
       issuer.keyAlgorithm === 'RSA-2048' ? 'RSA-PSS-2048' : 'Ed25519-SHA256';
     const isApproved = issuer.approvalStatus === 'APPROVED_TRUSTED_ISSUER';
-    const resolvedIssuerName = payload.issuerName?.trim() || issuer.name;
+    const resolvedIssuerName =
+      payload.issuerName?.trim() ||
+      extracted.issuingOrganization ||
+      issuer.name;
 
     const issuedRecord: CertificateRecord = {
       id: newId,
-      title: payload.title.trim(),
+      title: resolvedTitle,
       documentType: payload.documentType,
       issuerName: resolvedIssuerName,
       isTrustedIssuer: isApproved,
@@ -1968,15 +2272,15 @@ export async function issueOfficialCertificate(
         modifiedDate: nowIso,
         fontCount: 4,
       },
-      studentName: payload.studentName.trim(),
+      studentName: resolvedStudentName,
       studentUsn: payload.studentUsn.trim().toUpperCase(),
-      cgpaOrGrade: payload.cgpaOrGrade.trim(),
+      cgpaOrGrade: resolvedCgpaOrGrade,
       credentialCode: `${issuer.organizationId}-${payload.studentUsn
         .trim()
         .toUpperCase()}`,
       signatureFingerprint: `${issuer.keyAlgorithm.toLowerCase()}:${sigSeed.slice(0, 14)}...${sigSeed.slice(-6)}`,
-      thresholdSummary: payload.cgpaOrGrade.trim()
-        ? `Officially Verified (${payload.cgpaOrGrade.trim()}) by ${resolvedIssuerName}`
+      thresholdSummary: resolvedCgpaOrGrade
+        ? `Officially Verified (${resolvedCgpaOrGrade}) by ${resolvedIssuerName}`
         : `Officially Issued & Signed by ${resolvedIssuerName}`,
       shareToken,
     };
@@ -2085,7 +2389,7 @@ export async function triggerPartnerWebhookIssuance(
       modifiedDate: nowIso,
       fontCount: 4,
     },
-    studentName: input.studentName || 'Sharayu Deshmukh',
+    studentName: input.studentName || 'Partner Credential Holder',
     studentUsn: input.studentUsn || `${input.shortCode}-2026-042`,
     cgpaOrGrade: input.cgpaOrGrade || 'Verified Partner Credential',
     credentialCode: input.verificationUrl.split('/').pop() || shareToken,
